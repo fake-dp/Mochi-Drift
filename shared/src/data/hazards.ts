@@ -1,0 +1,21 @@
+/** 트랙 기믹 수치 — 기획서 §6.2 스테이지 기믹 */
+export const HAZARD_RULES = {
+  /** 초콜릿 웅덩이 최고 속도 배율 */
+  puddleSpeedMult: 0.55,
+  /** 프레스가 올라가 있을 때 높이 (m) */
+  pressLift: 7,
+  /** 프레스에 눌렸을 때 정지 시간 */
+  pressStunSec: 1.0,
+  /** 눈덩이 반지름·정지 시간·밀침 */
+  snowballRadius: 1.6,
+  snowballStunSec: 0.8,
+  snowballPush: 7,
+  /** 움직이는 블록·미니카 정지 시간·밀침 */
+  blockStunSec: 0.6,
+  blockPush: 6,
+  /** 번개: 번쩍이는 시간, 맞으면 울음 */
+  lightningFlashSec: 0.35,
+  lightningCrySec: 1.2,
+  /** 뽀짝(빙판 미끄러짐 감소): 그립 손실의 이 비율만큼 회복 */
+  iceGripTraitBonus: 0.6,
+} as const;

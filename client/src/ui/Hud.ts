@@ -125,6 +125,10 @@ export class Hud {
     this.fxEat.classList.toggle('show', sim.stunned || this.eatTimer > 0);
     let status = '';
     if (sim.shielded) status = `보호막 ${Math.ceil(sim.shieldTimer)}`;
+    else if (sim.blanketed) status = '이불! 드리프트 연타';
+    else if (sim.hugged) status = '꽉 안김! 부딪혀서 떼기';
+    else if (sim.napping) status = '졸려…';
+    else if (sim.friendActive) status = '친구가 밀어준다!';
     else if (sim.crying) status = '엉엉…';
     this.set(this.statusLine, status);
   }

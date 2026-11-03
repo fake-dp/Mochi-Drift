@@ -1,4 +1,4 @@
-import { Color, Group, Mesh, MeshToonMaterial, SphereGeometry } from 'three';
+import { BoxGeometry, Color, Group, Mesh, MeshToonMaterial, SphereGeometry } from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { ITEM_RULES, type ItemId } from '@shared/data/items';
 import { ItemWorld, type ItemActor, type ItemWorldEvent, type ProjectileSpawn, type ProjectileState, type BoxPos, type Inventory } from '@shared/sim/ItemWorld';
@@ -16,13 +16,16 @@ export interface ItemKart {
   isPlayer: boolean;
   respawnTimer: number;
   pathIndex: number;
+  progress: number;
+  rank: number;
+  underRoof: boolean;
 }
 
 export type { Inventory } from '@shared/sim/ItemWorld';
 
 /** Race·Tutorial 이 쓰는 이벤트 (카트 객체 참조로 변환) */
 export interface ItemEvent {
-  type: 'pickup' | 'use' | 'hit' | 'shield-pop' | 'eat' | 'target-hit' | 'projectile-gone';
+  type: 'pickup' | 'use' | 'hit' | 'shield-pop' | 'eat' | 'target-hit' | 'projectile-gone' | 'blanket' | 'hug' | 'nap' | 'cloud';
   kart: ItemKart;
   item?: ItemId;
   by?: ItemKart;
@@ -52,6 +55,14 @@ export class ItemSystem {
   private readonly lureMat = new MeshToonMaterial({ color: new Color('#fff7f0') });
   private readonly targetGeom = new SphereGeometry(1.1, 14, 10);
   private readonly targetMat = new MeshToonMaterial({ color: new Color('#ffd166') });
+  private readonly blanketGeom;
+  private readonly blanketMat = new MeshToonMaterial({ color: new Color('#f3c98b') });
+  private readonly cloudGeom;
+  private readonly cloudMat = new MeshToonMaterial({ color: new Color('#d9d3f0'), transparent: true, opacity: 0.9 });
+  private readonly cloudMeshes = new Map<string, Mesh>();
+  private readonly friendGeom;
+  private readonly friendMat = new MeshToonMaterial({ color: new Color('#9fd39a') });
+  private readonly friendMeshes = new Map<string, Mesh>();
 
   constructor(
     path: TrackPath,
@@ -70,6 +81,17 @@ export class ItemSystem {
     this.bombGeom = mergeGeometries([drop, tip], false);
     this.lureGeom = new SphereGeometry(0.5, 12, 8);
     this.lureGeom.scale(1.2, 0.7, 1.2);
+    // 이불: 납작한 사각 담요
+    this.blanketGeom = new BoxGeometry(1.8, 0.12, 1.8);
+    // 구름: 공 세 개
+    const c1 = new SphereGeometry(0.7, 10, 8);
+    const c2 = new SphereGeometry(0.55, 10, 8);
+    c2.translate(0.7, -0.1, 0.1);
+    const c3 = new SphereGeometry(0.5, 10, 8);
+    c3.translate(-0.65, -0.1, -0.1);
+    this.cloudGeom = mergeGeometries([c1, c2, c3], false);
+    // 친구: 작은 동글이
+    this.friendGeom = new SphereGeometry(0.5, 12, 10);
   }
 
   register(kart: ItemKart): void {
@@ -87,6 +109,9 @@ export class ItemSystem {
       inactive: false,
       luck: kart.character.stats.luck,
       pathIndex: 0,
+      progress: 0,
+      rank: 1,
+      underRoof: false,
     });
   }
 
@@ -113,6 +138,9 @@ export class ItemSystem {
     a.invulnerable = kart.sim.invulnerable;
     a.inactive = kart.respawnTimer > 0;
     a.pathIndex = kart.pathIndex;
+    a.progress = kart.progress;
+    a.rank = kart.rank;
+    a.underRoof = kart.underRoof;
     return a;
   }
 
@@ -160,6 +188,9 @@ export class ItemSystem {
       case 'projectile-gone':
         this.world.removeProjectile(ev.pid);
         break;
+      case 'cloud':
+        this.world.setCloud(ev.id, ev.ownerId, ev.active);
+        break;
       default:
         break;
     }
@@ -178,6 +209,8 @@ export class ItemSystem {
     if (this.authoritative) for (const ev of this.world.drainEvents()) this.handleEvent(ev);
     else this.world.drainEvents();
     this.syncProjectileMeshes(dt);
+    this.syncCloudMeshes(dt, karts);
+    this.syncFriendMeshes(dt, karts);
     // 표적 튀어오름 복귀
     for (const mesh of this.targetMeshes.values()) {
       mesh.rotation.y += dt;
@@ -250,14 +283,17 @@ export class ItemSystem {
       let mesh = this.projectileMeshes.get(p.pid);
       if (!mesh) {
         mesh = this.meshPool.pop() ?? this.makeMesh();
-        mesh.geometry = p.kind === 'bomb' ? this.bombGeom : this.lureGeom;
-        mesh.material = p.kind === 'bomb' ? this.bombMat : this.lureMat;
+        mesh.geometry = p.kind === 'bomb' ? this.bombGeom : p.kind === 'blanket' ? this.blanketGeom : this.lureGeom;
+        mesh.material = p.kind === 'bomb' ? this.bombMat : p.kind === 'blanket' ? this.blanketMat : this.lureMat;
         mesh.visible = true;
         this.projectileMeshes.set(p.pid, mesh);
       }
       mesh.position.set(p.x, p.y, p.z);
       if (p.kind === 'bomb') mesh.rotation.z += dt * 6;
-      else mesh.rotation.y += dt * 1.5;
+      else if (p.kind === 'blanket') {
+        mesh.rotation.y = Math.atan2(p.vx, p.vz);
+        mesh.rotation.x = Math.sin(this.time * 10) * 0.3;
+      } else mesh.rotation.y += dt * 1.5;
     }
     for (const [pid, mesh] of this.projectileMeshes) {
       if (live.has(pid)) continue;
@@ -272,6 +308,53 @@ export class ItemSystem {
     mesh.castShadow = true;
     this.group.add(mesh);
     return mesh;
+  }
+
+  private time = 0;
+
+  /** 낮잠 구름: 대상 머리 위를 둥둥 */
+  private syncCloudMeshes(dt: number, karts: readonly ItemKart[]): void {
+    this.time += dt;
+    const live = new Set<string>();
+    for (const c of this.world.clouds) {
+      live.add(c.targetId);
+      let mesh = this.cloudMeshes.get(c.targetId);
+      if (!mesh) {
+        mesh = new Mesh(this.cloudGeom, this.cloudMat);
+        this.group.add(mesh);
+        this.cloudMeshes.set(c.targetId, mesh);
+      }
+      const k = karts.find((x) => x.netId === c.targetId);
+      if (k) mesh.position.set(k.sim.x, k.sim.y + 3.2 + Math.sin(this.time * 3) * 0.15, k.sim.z);
+    }
+    for (const [id, mesh] of this.cloudMeshes) {
+      if (live.has(id)) continue;
+      this.group.remove(mesh);
+      this.cloudMeshes.delete(id);
+    }
+  }
+
+  /** 친구 소환: 뒤에서 밀어주는 동글이 */
+  private syncFriendMeshes(dt: number, karts: readonly ItemKart[]): void {
+    for (const k of karts) {
+      const on = k.sim.friendActive;
+      let mesh = this.friendMeshes.get(k.netId);
+      if (on && !mesh) {
+        mesh = new Mesh(this.friendGeom, this.friendMat);
+        this.group.add(mesh);
+        this.friendMeshes.set(k.netId, mesh);
+      }
+      if (mesh) {
+        if (!on) {
+          this.group.remove(mesh);
+          this.friendMeshes.delete(k.netId);
+          continue;
+        }
+        const fx = Math.sin(k.sim.heading);
+        const fz = Math.cos(k.sim.heading);
+        mesh.position.set(k.sim.x - fx * 2.4, k.sim.y + 0.6 + Math.abs(Math.sin(this.time * 12)) * 0.25, k.sim.z - fz * 2.4);
+      }
+    }
   }
 
   /** 서버/디버그용 투사체 목록 */

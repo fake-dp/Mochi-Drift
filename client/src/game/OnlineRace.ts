@@ -11,6 +11,7 @@ import { BotDriver } from '../ai/BotDriver';
 import { ItemSystem } from '../items/ItemSystem';
 import type { NetClient, NetPlayer } from '../net/NetClient';
 import { buildTrack } from '../tracks/TrackBuilder';
+import { Hazards } from '../tracks/Hazards';
 import { Hud } from '../ui/Hud';
 import { PauseScreen } from '../ui/PauseScreen';
 import { formatTime } from '../ui/format';
@@ -28,6 +29,7 @@ export interface OnlineRaceOptions {
   autopilot: boolean;
   steerAssist: boolean;
   screenShake: boolean;
+  playerKartColor?: string;
   /** 서버가 raceEnd 를 보냈을 때 */
   onRaceEnd: (standings: Array<{ id: string; rank: number; time: number | null }>) => void;
 }
@@ -53,6 +55,7 @@ export class OnlineRace {
   readonly player: PlayerKart;
   readonly hud: Hud;
   readonly items: ItemSystem | null;
+  readonly hazards: Hazards;
   readonly countdown = new Countdown();
   readonly bots = new Map<string, LocalBot>();
   readonly remotes = new Map<string, RemoteKart>();
@@ -115,6 +118,9 @@ export class OnlineRace {
     if (built.walls) physics.addStaticTrimesh(built.walls.vertices, built.walls.indices, { sensor: false });
     physics.addGroundBox(400, 0.5, 400, 0, data.groundY - 0.5, 0);
 
+    this.hazards = new Hazards(data, this.path, data.width / 2, quality.shadows);
+    world.scene.add(this.hazards.group);
+
     if (state.rules === 'items' && data.itemRows.length > 0) {
       this.items = new ItemSystem(this.path, data.width / 2, itemBoxPositions(data, this.path), quality.shadows, false);
       world.scene.add(this.items.group);
@@ -125,11 +131,12 @@ export class OnlineRace {
     // 내 카트 (서버가 준 그리드 위치)
     const me = net.me();
     const spawn: Pose = me ? { x: me.x, y: me.y, z: me.z, heading: me.heading } : { x: 0, y: 0, z: 0, heading: 0 };
-    this.player = new PlayerKart(options.character, physics, this.path, data.width / 2, quality.shadows, spawn);
+    this.player = new PlayerKart(options.character, physics, this.path, data.width / 2, quality.shadows, spawn, options.playerKartColor);
     this.player.isPlayer = true;
     this.player.netId = net.sessionId;
     this.player.name = me?.name ?? options.character.name;
     this.player.sim.controlEnabled = false;
+    this.player.surfaceHook = (k, dt) => this.hazards.apply(k, dt);
     world.scene.add(this.player.view.root);
     this.items?.register(this.player);
     this.tracker = new LapTracker(this.path, data.checkpointCount, state.laps);
@@ -182,6 +189,7 @@ export class OnlineRace {
           kart.netId = id;
           kart.name = p.name;
           kart.sim.controlEnabled = this.phase === 'racing';
+          kart.surfaceHook = (k, dt2) => this.hazards.apply(k, dt2);
           this.world.scene.add(kart.view.root);
           this.items?.register(kart);
           const driver = new BotDriver(kart, this.path, 3, (Math.random() - 0.5) * (this.track.width - 6));
@@ -270,6 +278,7 @@ export class OnlineRace {
 
     const total = state.players.size;
     if (input.resetPressed && this.phase === 'racing') this.player.requestRespawn();
+    this.hazards.update(dt, this.raceTime);
 
     // 아이템 사용 요청
     if (this.items && this.phase === 'racing') {
@@ -331,7 +340,11 @@ export class OnlineRace {
       const p = state.players.get(id);
       if (p) r.push(p, state.serverTime || now);
       r.step(now);
+      r.pathIndex = this.path.nearestIndex(r.sim.x, r.sim.z, r.pathIndex);
+      r.progress = this.path.progressAt(r.sim.x, r.sim.z, r.pathIndex);
     }
+    for (const [id, b] of this.bots) b.kart.rank = state.players.get(id)?.rank ?? total;
+    player.rank = me?.rank ?? total;
 
     // 로컬 랩 추적 (복귀 지점용) — 공식 랩·순위는 서버
     if (this.phase !== 'countdown' && player.respawnTimer <= 0) {
@@ -463,8 +476,13 @@ export class OnlineRace {
 
   render(alpha: number, frameDt: number): void {
     const player = this.player;
+    player.view.flipped = player.flipped;
     player.view.update(player.sim, alpha, frameDt, player.groundNormal);
-    for (const b of this.bots.values()) b.kart.view.update(b.kart.sim, alpha, frameDt, b.kart.groundNormal);
+    for (const b of this.bots.values()) {
+      b.kart.view.flipped = b.kart.flipped;
+      b.kart.view.update(b.kart.sim, alpha, frameDt, b.kart.groundNormal);
+    }
+    this.camera.flipped = player.flipped;
     for (const r of this.remotes.values()) r.view.update(r.sim, alpha, frameDt);
     this.visualPos.copy(player.view.root.position);
     this.camera.update(player.sim, this.visualPos, player.view.root.rotation.y, this.lookBack, frameDt);
@@ -497,6 +515,7 @@ export class OnlineRace {
     this.unsubscribe();
     this.world.scene.remove(this.trackGroup);
     this.world.scene.remove(this.sparks.points);
+    this.world.scene.remove(this.hazards.group);
     if (this.items) this.world.scene.remove(this.items.group);
     this.world.scene.remove(this.player.view.root);
     for (const id of Array.from(this.bots.keys())) this.dropBot(id);

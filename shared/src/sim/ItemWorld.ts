@@ -25,6 +25,12 @@ export interface ItemActor {
   luck: number;
   /** 트랙 샘플 힌트 */
   pathIndex: number;
+  /** 트랙 진행 거리 (m) — 앞/뒤 판단·지붕 판정 */
+  progress: number;
+  /** 현재 순위 (낮잠 구름 대상 선정) */
+  rank: number;
+  /** 지붕 아래인지 (낮잠 구름 해제) */
+  underRoof: boolean;
 }
 
 export interface Inventory {
@@ -35,12 +41,14 @@ export interface Inventory {
   pending: ItemId | null;
 }
 
-export type ProjectileKind = 'bomb' | 'lure';
+export type ProjectileKind = 'bomb' | 'lure' | 'blanket';
 
 export interface ProjectileSpawn {
   pid: number;
   kind: ProjectileKind;
   ownerId: string;
+  /** 이불: 추적 대상 */
+  targetId?: string;
   x: number;
   y: number;
   z: number;
@@ -58,7 +66,8 @@ export interface ProjectileState extends ProjectileSpawn {
 export type ItemWorldEvent =
   | { type: 'pickup'; id: string; box: number }
   | { type: 'roulette-done'; id: string; item: ItemId }
-  | { type: 'use'; id: string; item: ItemId; spawn?: ProjectileSpawn; boostDuration?: number; shieldDuration?: number }
+  | { type: 'use'; id: string; item: ItemId; spawn?: ProjectileSpawn; boostDuration?: number; shieldDuration?: number; friendDuration?: number; cloudTarget?: string }
+  | { type: 'cloud'; id: string; ownerId: string; active: boolean }
   | { type: 'hit'; id: string; by: string; kind: HitKind; duration: number; item: ItemId }
   | { type: 'shield-pop'; id: string; pushes: Array<{ id: string; vx: number; vz: number }> }
   | { type: 'target-hit'; id: string; targetId: number }
@@ -69,6 +78,14 @@ interface Target {
   x: number;
   z: number;
   radius: number;
+}
+
+/** 낮잠 구름: 대상 머리 위를 따라다니며 주기적으로 졸음 */
+export interface CloudState {
+  targetId: string;
+  ownerId: string;
+  life: number;
+  pulseTimer: number;
 }
 
 export interface BoxPos {
@@ -99,12 +116,17 @@ export function itemBoxPositions(data: TrackData, path: TrackPath): BoxPos[] {
 export class ItemWorld {
   readonly events: ItemWorldEvent[] = [];
   readonly projectiles: ProjectileState[] = [];
+  readonly clouds: CloudState[] = [];
   readonly boxes: BoxPos[];
   private readonly inventories = new Map<string, Inventory>();
   private readonly cooldowns = new Map<string, Float32Array>();
   private readonly targets: Target[] = [];
   private nextTargetId = 1;
   private nextPid = 1;
+  /** 마지막 update 의 액터 (use 에서 대상 찾기) */
+  private lastActors: readonly ItemActor[] = [];
+  /** 친구 소환 진행 중 (앞 방해물 제거) */
+  private readonly friendTimers = new Map<string, number>();
 
   constructor(
     private readonly path: TrackPath,
@@ -204,11 +226,94 @@ export class ItemWorld {
       case 'courage-boost':
         this.events.push({ type: 'use', id: actor.id, item, boostDuration: courageBoostDuration(rank, total) });
         break;
+      case 'blanket': {
+        // 바로 앞 차를 찾아 추적. 없으면 그냥 앞으로 날아간다
+        const target = this.nearestAhead(actor, ITEM_RULES.blanketSeekRange);
+        const spawn = this.spawn('blanket', actor.id, actor.x + fx * 2.0, actor.y + 1.2, actor.z + fz * 2.0, fx * ITEM_RULES.blanketSpeed, 0, fz * ITEM_RULES.blanketSpeed, ITEM_RULES.blanketLifeSec);
+        if (target) {
+          spawn.targetId = target.id;
+          const p = this.projectiles.find((q) => q.pid === spawn.pid);
+          if (p) p.targetId = target.id;
+        }
+        this.events.push({ type: 'use', id: actor.id, item, spawn });
+        break;
+      }
+      case 'hug': {
+        // 가장 가까운 옆 차에 달라붙는다 (보호막·무적이면 실패)
+        const target = this.nearestWithin(actor, ITEM_RULES.hugRange);
+        if (target && !target.invulnerable) {
+          if (target.shielded) {
+            this.events.push({ type: 'shield-pop', id: target.id, pushes: this.popPushes(target, this.lastActors) });
+          } else {
+            this.events.push({ type: 'hit', id: target.id, by: actor.id, kind: 'hug', duration: ITEMS.hug.duration, item });
+          }
+          this.events.push({ type: 'use', id: actor.id, item, boostDuration: ITEM_RULES.hugUserBoostSec });
+        } else {
+          this.events.push({ type: 'use', id: actor.id, item });
+        }
+        break;
+      }
+      case 'nap-cloud': {
+        // 1등(자기가 1등이면 바로 앞 순위) 머리 위에 구름
+        const leader = this.lastActors.filter((a) => a.id !== actor.id && !a.inactive).sort((a, b) => a.rank - b.rank)[0];
+        if (leader) {
+          this.clouds.push({ targetId: leader.id, ownerId: actor.id, life: ITEMS['nap-cloud'].duration, pulseTimer: 0.2 });
+          this.events.push({ type: 'use', id: actor.id, item, cloudTarget: leader.id });
+          this.events.push({ type: 'cloud', id: leader.id, ownerId: actor.id, active: true });
+        } else {
+          this.events.push({ type: 'use', id: actor.id, item });
+        }
+        break;
+      }
+      case 'friend-call':
+        this.events.push({ type: 'use', id: actor.id, item, friendDuration: ITEMS['friend-call'].duration });
+        this.friendTimers.set(actor.id, ITEMS['friend-call'].duration);
+        break;
       default:
         this.events.push({ type: 'use', id: actor.id, item });
         break;
     }
     return item;
+  }
+
+  /** 진행 방향 기준 앞쪽(최대 range m)에서 가장 가까운 카트 */
+  private nearestAhead(actor: ItemActor, range: number): ItemActor | null {
+    let best: ItemActor | null = null;
+    let bestD = Infinity;
+    const L = this.path.totalLength;
+    for (const a of this.lastActors) {
+      if (a.id === actor.id || a.inactive) continue;
+      let d = a.progress - actor.progress;
+      if (d < -L / 2) d += L;
+      if (d > L / 2) d -= L;
+      if (d > 1 && d < range && d < bestD) {
+        bestD = d;
+        best = a;
+      }
+    }
+    return best;
+  }
+
+  /** 거리 range 안에서 가장 가까운 카트 (방향 무관) */
+  private nearestWithin(actor: ItemActor, range: number): ItemActor | null {
+    let best: ItemActor | null = null;
+    let bestD = range * range;
+    for (const a of this.lastActors) {
+      if (a.id === actor.id || a.inactive) continue;
+      const d2 = (a.x - actor.x) ** 2 + (a.z - actor.z) ** 2;
+      if (d2 < bestD) {
+        bestD = d2;
+        best = a;
+      }
+    }
+    return best;
+  }
+
+  /** 서버가 알려준 구름을 그대로 만든다/지운다 (클라이언트 미러링) */
+  setCloud(targetId: string, ownerId: string, active: boolean): void {
+    const i = this.clouds.findIndex((c) => c.targetId === targetId);
+    if (active && i < 0) this.clouds.push({ targetId, ownerId, life: ITEMS['nap-cloud'].duration, pulseTimer: 0.2 });
+    if (!active && i >= 0) this.clouds.splice(i, 1);
   }
 
   /** 서버가 알려준 투사체를 그대로 만든다 (클라이언트 미러링) */
@@ -223,6 +328,7 @@ export class ItemWorld {
     p.pid = this.nextPid++;
     p.kind = kind;
     p.ownerId = ownerId;
+    delete p.targetId;
     p.x = x;
     p.y = y;
     p.z = z;
@@ -241,6 +347,7 @@ export class ItemWorld {
       p = { pid: 0, kind: 'bomb', ownerId: '', x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, life: 0, age: 0, active: false };
       this.projectiles.push(p);
     }
+    delete p.targetId;
     return p;
   }
 
@@ -264,6 +371,51 @@ export class ItemWorld {
    * @param decide false 면 투사체 이동만 (클라이언트 미러링: 적중은 서버가 알려준다)
    */
   update(dt: number, actors: readonly ItemActor[], decide = true): void {
+    this.lastActors = actors;
+    // 친구 소환: 앞쪽 방해물(투사체·설치물) 제거
+    for (const [id, t] of this.friendTimers) {
+      const left = t - dt;
+      if (left <= 0) {
+        this.friendTimers.delete(id);
+        continue;
+      }
+      this.friendTimers.set(id, left);
+      const me = actors.find((a) => a.id === id);
+      if (!me || !decide) continue;
+      const fx = Math.sin(me.heading);
+      const fz = Math.cos(me.heading);
+      for (const p of this.projectiles) {
+        if (!p.active || p.ownerId === id) continue;
+        const dx = p.x - me.x;
+        const dz = p.z - me.z;
+        const ahead = dx * fx + dz * fz;
+        if (ahead > -1 && ahead < ITEM_RULES.friendClearAhead && Math.abs(dx * fz - dz * fx) < 5) p.life = 0;
+      }
+    }
+    // 낮잠 구름
+    for (let i = this.clouds.length - 1; i >= 0; i--) {
+      const c = this.clouds[i]!;
+      c.life -= dt;
+      const target = actors.find((a) => a.id === c.targetId);
+      const gone = c.life <= 0 || !target || target.inactive || target.underRoof;
+      if (gone) {
+        this.clouds.splice(i, 1);
+        if (decide) this.events.push({ type: 'cloud', id: c.targetId, ownerId: c.ownerId, active: false });
+        continue;
+      }
+      if (!decide) continue;
+      c.pulseTimer -= dt;
+      if (c.pulseTimer <= 0) {
+        c.pulseTimer = ITEM_RULES.napPulseEverySec;
+        if (!target.invulnerable && !target.shielded) {
+          this.events.push({ type: 'hit', id: target.id, by: c.ownerId, kind: 'nap', duration: ITEM_RULES.napPulseSec, item: 'nap-cloud' });
+        } else if (target.shielded) {
+          this.events.push({ type: 'shield-pop', id: target.id, pushes: this.popPushes(target, actors) });
+          this.clouds.splice(i, 1);
+          this.events.push({ type: 'cloud', id: c.targetId, ownerId: c.ownerId, active: false });
+        }
+      }
+    }
     // 쿨다운
     for (const cd of this.cooldowns.values()) {
       for (let i = 0; i < cd.length; i++) if (cd[i]! > 0) cd[i] = Math.max(0, cd[i]! - dt);
@@ -287,7 +439,25 @@ export class ItemWorld {
       if (!p.active) continue;
       p.age += dt;
       p.life -= dt;
-      if (p.kind === 'bomb') {
+      if (p.kind === 'blanket') {
+        // 대상을 향해 서서히 방향을 튼다 (날아가는 이불)
+        const target = p.targetId ? actors.find((a) => a.id === p.targetId) : undefined;
+        if (target && !target.inactive) {
+          const dx = target.x - p.x;
+          const dz = target.z - p.z;
+          const d = Math.hypot(dx, dz) || 1;
+          const k = Math.min(1, ITEM_RULES.blanketTurn * dt);
+          const sp = ITEM_RULES.blanketSpeed;
+          p.vx += ((dx / d) * sp - p.vx) * k;
+          p.vz += ((dz / d) * sp - p.vz) * k;
+          p.y += (target.y + 1.2 - p.y) * Math.min(1, 4 * dt);
+        }
+        p.x += p.vx * dt;
+        p.z += p.vz * dt;
+        const owner = actors.find((a) => a.id === p.ownerId);
+        const idx = this.path.nearestIndex(p.x, p.z, owner?.pathIndex, 80);
+        if (Math.abs(this.path.lateralOffset(p.x, p.z, idx)) > this.halfWidth + 3) p.life = 0;
+      } else if (p.kind === 'bomb') {
         p.vy -= 9 * dt;
         p.x += p.vx * dt;
         p.y += p.vy * dt;
@@ -318,11 +488,12 @@ export class ItemWorld {
           }
         }
         // 카트 적중
-        const radius = p.kind === 'bomb' ? ITEM_RULES.bombHitRadius : ITEM_RULES.lureHitRadius;
+        const radius = p.kind === 'bomb' ? ITEM_RULES.bombHitRadius : p.kind === 'blanket' ? ITEM_RULES.blanketHitRadius : ITEM_RULES.lureHitRadius;
         for (const a of actors) {
           if (p.life <= 0) break;
           if (a.inactive || justHit.has(a.id)) continue;
-          if (a.id === p.ownerId && p.age < (p.kind === 'bomb' ? 0.4 : 1.5)) continue;
+          if (a.id === p.ownerId && (p.kind === 'blanket' || p.age < (p.kind === 'bomb' ? 0.4 : 1.5))) continue;
+          if (p.kind === 'blanket' && p.targetId && a.id !== p.targetId) continue;
           const dx = a.x - p.x;
           const dz = a.z - p.z;
           if (dx * dx + dz * dz > radius * radius) continue;
@@ -333,8 +504,8 @@ export class ItemWorld {
             p.life = 0;
             break;
           }
-          const kind: HitKind = p.kind === 'bomb' ? 'cry' : 'eat';
-          const item: ItemId = p.kind === 'bomb' ? 'cry-bomb' : 'snack-lure';
+          const kind: HitKind = p.kind === 'bomb' ? 'cry' : p.kind === 'blanket' ? 'blanket' : 'eat';
+          const item: ItemId = p.kind === 'bomb' ? 'cry-bomb' : p.kind === 'blanket' ? 'blanket' : 'snack-lure';
           this.events.push({ type: 'hit', id: a.id, by: p.ownerId, kind, duration: ITEMS[item].duration, item });
           justHit.add(a.id);
           p.life = 0;
@@ -344,7 +515,7 @@ export class ItemWorld {
 
       if (p.life <= 0) {
         p.active = false;
-        this.events.push({ type: 'projectile-gone', pid: p.pid, ownerId: p.ownerId, item: p.kind === 'bomb' ? 'cry-bomb' : 'snack-lure' });
+        this.events.push({ type: 'projectile-gone', pid: p.pid, ownerId: p.ownerId, item: p.kind === 'bomb' ? 'cry-bomb' : p.kind === 'blanket' ? 'blanket' : 'snack-lure' });
       }
     }
   }

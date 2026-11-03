@@ -38,13 +38,13 @@ export const STAGES: readonly StageDef[] = [
   { id: 1, name: '들판 피크닉', trackId: 'picnic', laps: 2, botDifficulty: 1, gimmick: '넓은 도로', star3: { type: 'wall-hits-max', value: 3 }, star3Text: '벽 충돌 3회 이하', available: true },
   { id: 2, name: '들판 피크닉 R', trackId: 'picnic-r', laps: 3, botDifficulty: 1, gimmick: '점프대', star3: { type: 'drift-boosts-min', value: 10 }, star3Text: '드리프트 부스트 10회', unlockCharacter: 'bangul', available: true },
   { id: 3, name: '꽃밭 언덕', trackId: 'flower-hill', laps: 3, botDifficulty: 2, gimmick: '오르막·내리막', star3: { type: 'hits-taken-max', value: 0 }, star3Text: '아이템 피격 0회', available: true },
-  { id: 4, name: '과자 공장', trackId: 'factory', laps: 3, botDifficulty: 2, gimmick: '컨베이어 벨트', star3: { type: 'shortcut' }, star3Text: '컨베이어 역이용 지름길 통과', unlockCharacter: 'nurung', available: false },
-  { id: 5, name: '과자 공장 지하', trackId: 'factory-b', laps: 3, botDifficulty: 3, gimmick: '초콜릿 웅덩이, 프레스', star3: { type: 'press-hits-max', value: 0 }, star3Text: '프레스 피격 0회', available: false },
-  { id: 6, name: '눈사람 마을', trackId: 'snow', laps: 3, botDifficulty: 3, gimmick: '빙판, 눈덩이', star3: { type: 'instant-boosts-min', value: 5 }, star3Text: '순간 부스터 5회', unlockCharacter: 'bbojjak', available: false },
-  { id: 7, name: '눈사람 마을 정상', trackId: 'snow-peak', laps: 3, botDifficulty: 4, gimmick: '좁은 절벽길', star3: { type: 'falls-max', value: 0 }, star3Text: '낙하 0회', available: false },
-  { id: 8, name: '밤의 장난감방', trackId: 'toyroom', laps: 3, botDifficulty: 4, gimmick: '움직이는 블록', star3: { type: 'lead-last-lap' }, star3Text: '1위로 마지막 랩 유지', unlockCharacter: 'kkomul', available: false },
-  { id: 9, name: '폭풍 구름길', trackId: 'storm', laps: 3, botDifficulty: 5, gimmick: '바람, 번개', star3: { type: 'gauge-boosts-min', value: 2 }, star3Text: '부스트 게이지 2회 사용', available: false },
-  { id: 10, name: '별빛 레인보우', trackId: 'rainbow', laps: 3, botDifficulty: 5, gimmick: '중력 반전', star3: { type: 'time-under', value: 150 }, star3Text: '1위 + 타임 목표', available: false },
+  { id: 4, name: '과자 공장', trackId: 'factory', laps: 3, botDifficulty: 2, gimmick: '컨베이어 벨트', star3: { type: 'shortcut' }, star3Text: '컨베이어 역이용 지름길 통과', unlockCharacter: 'nurung', available: true },
+  { id: 5, name: '과자 공장 지하', trackId: 'factory-b', laps: 3, botDifficulty: 3, gimmick: '초콜릿 웅덩이, 프레스', star3: { type: 'press-hits-max', value: 0 }, star3Text: '프레스 피격 0회', available: true },
+  { id: 6, name: '눈사람 마을', trackId: 'snow', laps: 3, botDifficulty: 3, gimmick: '빙판, 눈덩이', star3: { type: 'instant-boosts-min', value: 5 }, star3Text: '순간 부스터 5회', unlockCharacter: 'bbojjak', available: true },
+  { id: 7, name: '눈사람 마을 정상', trackId: 'snow-peak', laps: 3, botDifficulty: 4, gimmick: '좁은 절벽길', star3: { type: 'falls-max', value: 0 }, star3Text: '낙하 0회', available: true },
+  { id: 8, name: '밤의 장난감방', trackId: 'toyroom', laps: 3, botDifficulty: 4, gimmick: '움직이는 블록', star3: { type: 'lead-last-lap' }, star3Text: '1위로 마지막 랩 유지', unlockCharacter: 'kkomul', available: true },
+  { id: 9, name: '폭풍 구름길', trackId: 'storm', laps: 3, botDifficulty: 5, gimmick: '바람, 번개', star3: { type: 'instant-boosts-min', value: 8 }, star3Text: '순간 부스터 8회 (부스트 게이지는 M8)', available: true },
+  { id: 10, name: '별빛 레인보우', trackId: 'rainbow', laps: 3, botDifficulty: 5, gimmick: '모든 기믹 + 중력 반전', star3: { type: 'time-under', value: 170 }, star3Text: '1위 + 2:50 안에 완주', available: true },
 ];
 
 export function getStage(id: number): StageDef {
@@ -64,6 +64,10 @@ export interface RaceSummary {
   falls: number;
   /** 마지막 랩 내내 1위였는지 */
   ledLastLap: boolean;
+  /** 프레스에 눌린 횟수 */
+  pressHits: number;
+  /** 지름길을 지났는지 */
+  shortcutTaken: boolean;
 }
 
 export function star3Met(cond: Star3Condition, r: RaceSummary): boolean {
@@ -82,8 +86,14 @@ export function star3Met(cond: Star3Condition, r: RaceSummary): boolean {
       return r.ledLastLap;
     case 'time-under':
       return r.totalTime <= cond.value;
+    case 'press-hits-max':
+      return r.pressHits <= cond.value;
+    case 'shortcut':
+      return r.shortcutTaken;
+    case 'gauge-boosts-min':
+      return false; // 부스트 게이지는 M8 스피드전에서
     default:
-      return false; // 아직 구현되지 않은 기믹 조건
+      return false;
   }
 }
 

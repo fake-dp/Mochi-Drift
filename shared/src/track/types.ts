@@ -32,6 +32,30 @@ export interface TrackData {
   jumpPads?: Array<{ at: number; strength: number }>;
   /** 소품 테마 색 (없으면 기본 나무·꽃) */
   props?: { canopy?: string; trunk?: string; flowers?: string[] };
+  /** 지붕 구간 (낮잠 구름 해제). 진행 비율 */
+  roofs?: Array<{ from: number; to: number }>;
+  /** 컨베이어 벨트: 구간 + 트랙 방향 속도 (음수면 역방향) */
+  conveyors?: Array<{ from: number; to: number; speed: number; side?: -1 | 0 | 1 }>;
+  /** 감속 웅덩이 (초콜릿 등): 위치 비율·좌우 오프셋·반지름 */
+  puddles?: Array<{ at: number; lateral: number; radius: number }>;
+  /** 프레스: 주기적으로 내려와 눌리면 멈춤 */
+  presses?: Array<{ at: number; period: number; downSec: number; phase?: number }>;
+  /** 빙판 구간: 그립 배율 */
+  ice?: Array<{ from: number; to: number; grip: number }>;
+  /** 굴러오는 눈덩이: 시작 위치·속도(역방향)·주기 */
+  snowballs?: Array<{ at: number; period: number; speed: number; lateral: number }>;
+  /** 벽이 없는 구간 (절벽) */
+  wallGaps?: Array<{ from: number; to: number; side: -1 | 1 | 0 }>;
+  /** 움직이는 블록: 위치·좌우 진폭·주기·크기 */
+  movingBlocks?: Array<{ at: number; amplitude: number; period: number; size: number; kind?: 'block' | 'minicar' }>;
+  /** 바람 구간: 측면 밀림 속도 (왼쪽 +) */
+  wind?: Array<{ from: number; to: number; lateral: number }>;
+  /** 번개: 위치·주기·반경 */
+  lightning?: Array<{ at: number; period: number; radius: number; phase?: number }>;
+  /** 중력 반전 구간 (연출: 화면·카트 뒤집힘) */
+  gravityFlip?: Array<{ from: number; to: number }>;
+  /** 지름길: 도로 옆 흙길 구간 (이 안에서는 트랙 밖 감속 없음, 벽 없음) */
+  shortcuts?: Array<{ from: number; to: number; side: -1 | 1; offset: number; width: number }>;
   /** 색상 테마 (코드 생성 지오메트리용) */
   colors: {
     road: string;

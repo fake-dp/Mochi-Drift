@@ -24,6 +24,10 @@ export interface NetPlayer {
   crying: boolean;
   stunned: boolean;
   shielded: boolean;
+  blanketed: boolean;
+  hugged: boolean;
+  napping: boolean;
+  friend: boolean;
   lap: number;
   cpPassed: number;
   rank: number;

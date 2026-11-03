@@ -102,11 +102,18 @@ export function buildTrack(data: TrackData, path: TrackPath, opts: { shadows: bo
     const scale = new Vector3();
     const up = new Vector3(0, 1, 0);
     let k = 0;
+    const gapAt = (i: number, side: number): boolean => wallGapAt(data, path, path.samples[idx[i]!]!.dist, side);
     for (const side of [1, -1]) {
       const off = side * (halfW + WALL_OFFSET);
       for (let i = 0; i < n; i++) {
         const a = path.samples[idx[i]!]!;
         const b = path.samples[idx[(i + 1) % n]!]!;
+        if (gapAt(i, side)) {
+          // 벽 없는 구간: 보이지 않게 0 크기
+          m.makeScale(0, 0, 0);
+          wallMesh.setMatrixAt(k++, m);
+          continue;
+        }
         const ax = a.x + a.nx * off;
         const az = a.z + a.nz * off;
         const bx = b.x + b.nx * off;
@@ -122,8 +129,11 @@ export function buildTrack(data: TrackData, path: TrackPath, opts: { shadows: bo
     }
     wallMesh.instanceMatrix.needsUpdate = true;
     group.add(wallMesh);
-    walls = buildWallCollider(path, idx, halfW + WALL_OFFSET - WALL_THICKNESS / 2, data.wallHeight);
+    walls = buildWallCollider(path, idx, halfW + WALL_OFFSET - WALL_THICKNESS / 2, data.wallHeight, (i, side) => gapAt(i, side));
   }
+
+  // --- 기믹 정적 표시: 지름길 흙길, 빙판, 컨베이어, 중력 반전 구간, 웅덩이, 지붕 ---
+  addStaticHazards(group, data, path, idx, halfW, opts.shadows);
 
   // --- 점프대: 도로 폭 전체에 걸친 낮은 쐐기 (발사 판정은 Race 가 진행도로) ---
   for (const pad of data.jumpPads ?? []) {
@@ -316,7 +326,15 @@ function buildRamp(path: TrackPath, dist: number, halfW: number, length: number,
 }
 
 /** 양쪽 벽의 안쪽 면 수직 띠 (콜라이더 전용) */
-function buildWallCollider(path: TrackPath, idx: number[], off: number, height: number): ColliderMesh {
+/** 벽 없는 구간(절벽·지름길 입구)인지 */
+export function wallGapAt(data: TrackData, path: TrackPath, dist: number, side: number): boolean {
+  const f = dist / path.totalLength;
+  for (const g of data.wallGaps ?? []) if ((g.side === 0 || g.side === side) && f >= g.from && f <= g.to) return true;
+  for (const sc of data.shortcuts ?? []) if (sc.side === side && f >= sc.from - 0.01 && f <= sc.to + 0.01) return true;
+  return false;
+}
+
+function buildWallCollider(path: TrackPath, idx: number[], off: number, height: number, gap: (i: number, side: number) => boolean): ColliderMesh {
   const n = idx.length;
   const vertices = new Float32Array(2 * n * 2 * 3);
   const indices = new Uint32Array(2 * n * 6);
@@ -339,6 +357,11 @@ function buildWallCollider(path: TrackPath, idx: number[], off: number, height: 
       const a = vBase + i * 2;
       const b = vBase + ((i + 1) % n) * 2;
       const o = (side * n + i) * 6;
+      if (gap(i, sgn)) {
+        // 퇴화 삼각형 (충돌 없음)
+        indices[o] = indices[o + 1] = indices[o + 2] = indices[o + 3] = indices[o + 4] = indices[o + 5] = a;
+        continue;
+      }
       indices[o] = a;
       indices[o + 1] = a + 1;
       indices[o + 2] = b;
@@ -348,6 +371,146 @@ function buildWallCollider(path: TrackPath, idx: number[], off: number, height: 
     }
   }
   return { vertices, indices };
+}
+
+/** 진행 비율 범위에 해당하는 지오메트리 샘플 인덱스 */
+function rangeIdx(path: TrackPath, idx: number[], from: number, to: number): number[] {
+  const out: number[] = [];
+  for (let i = 0; i < idx.length; i++) {
+    const f = path.samples[idx[i]!]!.dist / path.totalLength;
+    if (f >= from && f <= to) out.push(idx[i]!);
+  }
+  return out;
+}
+
+/** 열린(닫히지 않은) 띠: 구간 오버레이용 */
+function buildOpenStrip(path: TrackPath, sub: number[], offA: number, offB: number, lift: number, color: Color, stripes = false): BufferGeometry | null {
+  const n = sub.length;
+  if (n < 2) return null;
+  const positions = new Float32Array(n * 2 * 3);
+  const normals = new Float32Array(n * 2 * 3);
+  const colors = new Float32Array(n * 2 * 3);
+  const uvs = new Float32Array(n * 2 * 2);
+  const alt = color.clone().lerp(new Color('#ffffff'), 0.35);
+  for (let i = 0; i < n; i++) {
+    const s = path.samples[sub[i]!]!;
+    const base = i * 6;
+    positions[base] = s.x + s.nx * offA;
+    positions[base + 1] = s.y + lift;
+    positions[base + 2] = s.z + s.nz * offA;
+    positions[base + 3] = s.x + s.nx * offB;
+    positions[base + 4] = s.y + lift;
+    positions[base + 5] = s.z + s.nz * offB;
+    normals[base + 1] = 1;
+    normals[base + 4] = 1;
+    const c = stripes && i % 2 === 1 ? alt : color;
+    colors[base] = colors[base + 3] = c.r;
+    colors[base + 1] = colors[base + 4] = c.g;
+    colors[base + 2] = colors[base + 5] = c.b;
+  }
+  const indices = new Uint32Array((n - 1) * 6);
+  for (let i = 0; i < n - 1; i++) {
+    const a = i * 2;
+    const b = (i + 1) * 2;
+    const o = i * 6;
+    indices[o] = a;
+    indices[o + 1] = b;
+    indices[o + 2] = a + 1;
+    indices[o + 3] = a + 1;
+    indices[o + 4] = b;
+    indices[o + 5] = b + 1;
+  }
+  const g = new BufferGeometry();
+  g.setAttribute('position', new BufferAttribute(positions, 3));
+  g.setAttribute('normal', new BufferAttribute(normals, 3));
+  g.setAttribute('color', new BufferAttribute(colors, 3));
+  g.setAttribute('uv', new BufferAttribute(uvs, 2));
+  g.setIndex(new BufferAttribute(indices, 1));
+  return g;
+}
+
+function addStaticHazards(group: Group, data: TrackData, path: TrackPath, idx: number[], halfW: number, shadows: boolean): void {
+  const overlays: BufferGeometry[] = [];
+  const push = (g: BufferGeometry | null): void => {
+    if (g) overlays.push(g);
+  };
+  // 지름길 흙길 (도로 옆 바깥)
+  for (const sc of data.shortcuts ?? []) {
+    const sub = rangeIdx(path, idx, sc.from, sc.to);
+    const a = sc.side * (sc.offset - sc.width / 2);
+    const b = sc.side * (sc.offset + sc.width / 2);
+    push(buildOpenStrip(path, sub, Math.min(a, b), Math.max(a, b), ROAD_LIFT + 0.01, new Color('#c9a87a')));
+    // 도로와 이어지는 연결부
+    push(buildOpenStrip(path, sub, sc.side > 0 ? halfW : Math.min(a, b), sc.side > 0 ? Math.max(a, b) : -halfW, ROAD_LIFT + 0.005, new Color('#d4b48c')));
+  }
+  for (const ice of data.ice ?? []) push(buildOpenStrip(path, rangeIdx(path, idx, ice.from, ice.to), -halfW, halfW, ROAD_LIFT + 0.04, new Color('#cfeeff')));
+  for (const cv of data.conveyors ?? []) {
+    const side = cv.side ?? 0;
+    const a = side === 0 ? -halfW : side > 0 ? 0.5 : -halfW;
+    const b = side === 0 ? halfW : side > 0 ? halfW : -0.5;
+    push(buildOpenStrip(path, rangeIdx(path, idx, cv.from, cv.to), a, b, ROAD_LIFT + 0.04, new Color(cv.speed >= 0 ? '#8fd6a9' : '#f09a9a'), true));
+  }
+  for (const gf of data.gravityFlip ?? []) push(buildOpenStrip(path, rangeIdx(path, idx, gf.from, gf.to), -halfW, halfW, ROAD_LIFT + 0.04, new Color('#d9b8ff'), true));
+  if (overlays.length) {
+    const mesh = new Mesh(mergeGeometries(overlays), new MeshToonMaterial({ vertexColors: true }));
+    mesh.receiveShadow = shadows;
+    group.add(mesh);
+  }
+  // 웅덩이: 납작한 원판 (Instanced)
+  const puddles = data.puddles ?? [];
+  if (puddles.length) {
+    const geom = new CylinderGeometry(1, 1, 0.08, 18);
+    const mesh = new InstancedMesh(geom, new MeshToonMaterial({ color: '#6b3f2a' }), puddles.length);
+    const d = new Object3D();
+    const pose = { x: 0, y: 0, z: 0, heading: 0 };
+    puddles.forEach((pd, i) => {
+      path.poseAt(pd.at * path.totalLength, pose);
+      const nx = Math.cos(pose.heading);
+      const nz = -Math.sin(pose.heading);
+      d.position.set(pose.x + nx * pd.lateral, pose.y + ROAD_LIFT + 0.05, pose.z + nz * pd.lateral);
+      d.scale.set(pd.radius, 1, pd.radius);
+      d.updateMatrix();
+      mesh.setMatrixAt(i, d.matrix);
+    });
+    group.add(mesh);
+  }
+  // 지붕: 구간마다 아치(기둥 2 + 상판) 몇 개
+  const roofs = data.roofs ?? [];
+  if (roofs.length) {
+    const arches: Array<{ x: number; y: number; z: number; heading: number }> = [];
+    const pose = { x: 0, y: 0, z: 0, heading: 0 };
+    for (const r of roofs) {
+      const len = (r.to - r.from) * path.totalLength;
+      const count = Math.max(2, Math.round(len / 10));
+      for (let i = 0; i <= count; i++) {
+        path.poseAt((r.from + ((r.to - r.from) * i) / count) * path.totalLength, pose);
+        arches.push({ ...pose });
+      }
+    }
+    const postGeom = new BoxGeometry(0.6, 5, 0.6);
+    postGeom.translate(0, 2.5, 0);
+    const topGeom = new BoxGeometry(halfW * 2 + 3, 0.5, 2.2);
+    topGeom.translate(0, 5.2, 0);
+    const posts = new InstancedMesh(postGeom, new MeshToonMaterial({ color: data.colors.wall }), arches.length * 2);
+    const tops = new InstancedMesh(topGeom, new MeshToonMaterial({ color: data.colors.curbA }), arches.length);
+    const d = new Object3D();
+    arches.forEach((a, i) => {
+      const nx = Math.cos(a.heading);
+      const nz = -Math.sin(a.heading);
+      for (const side of [1, -1]) {
+        d.position.set(a.x + nx * side * (halfW + 1.2), a.y, a.z + nz * side * (halfW + 1.2));
+        d.rotation.set(0, a.heading, 0);
+        d.updateMatrix();
+        posts.setMatrixAt(i * 2 + (side > 0 ? 0 : 1), d.matrix);
+      }
+      d.position.set(a.x, a.y, a.z);
+      d.rotation.set(0, a.heading, 0);
+      d.updateMatrix();
+      tops.setMatrixAt(i, d.matrix);
+    });
+    posts.castShadow = tops.castShadow = shadows;
+    group.add(posts, tops);
+  }
 }
 
 function mergeGeometries(geoms: BufferGeometry[]): BufferGeometry {

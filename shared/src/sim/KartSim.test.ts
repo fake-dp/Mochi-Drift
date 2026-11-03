@@ -255,3 +255,42 @@ describe('KartSim 상태 효과 (아이템)', () => {
     expect(sim.driftCharge).toBe(0);
   });
 });
+
+describe('KartSim 트랙 기믹 배율', () => {
+  it('흐름(컨베이어·바람)은 충돌 피드백에서 속도 손실로 치지 않는다', () => {
+    const sim = new KartSim(getCharacter('kong'));
+    run(sim, input({ throttle: 1 }), 4);
+    for (let i = 0; i < 60; i++) {
+      sim.flowZ = -7; // 역방향 컨베이어
+      sim.step(input({ throttle: 1 }), DT);
+      // 물리가 의도한 속도 그대로 움직였다고 가정
+      const lost = sim.applyCollisionFeedback(sim.x + sim.velX * DT, sim.y, sim.z + sim.velZ * DT, sim.velX, sim.velZ);
+      expect(lost).toBe(0);
+    }
+    expect(sim.speed).toBeCloseTo(KART_TUNING.baseMaxSpeed, 1);
+    expect(sim.velZ).toBeCloseTo(KART_TUNING.baseMaxSpeed - 7, 1);
+  });
+
+  it('그립이 낮으면 조향이 둔해지고, 표면 속도 배율은 최고 속도를 낮춘다', () => {
+    const normal = new KartSim(getCharacter('kong'));
+    const icy = new KartSim(getCharacter('kong'));
+    run(normal, input({ throttle: 1 }), 3);
+    run(icy, input({ throttle: 1 }), 3);
+    for (let i = 0; i < 30; i++) {
+      normal.step(input({ throttle: 1, steer: 1 }), DT);
+      icy.gripMult = 0.4;
+      icy.step(input({ throttle: 1, steer: 1 }), DT);
+    }
+    expect(Math.abs(icy.heading)).toBeLessThan(Math.abs(normal.heading));
+    const slow = new KartSim(getCharacter('kong'));
+    run(slow, input({ throttle: 1 }), 4);
+    for (let i = 0; i < 180; i++) {
+      slow.surfaceSpeedMult = 0.55;
+      slow.step(input({ throttle: 1 }), DT);
+    }
+    expect(slow.speed).toBeCloseTo(KART_TUNING.baseMaxSpeed * 0.55, 1);
+    // 배율은 매 스텝 리셋된다
+    expect(slow.surfaceSpeedMult).toBe(1);
+    expect(slow.gripMult).toBe(1);
+  });
+});

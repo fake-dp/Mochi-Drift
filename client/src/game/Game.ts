@@ -32,6 +32,8 @@ import { LobbyScreen } from '../ui/screens/LobbyScreen';
 import { OnlineResultScreen, type OnlineStanding } from '../ui/screens/OnlineResultScreen';
 
 const FIXED_DT = 1 / 60;
+/** 스테이지 10 클리어 보상: 별빛 금색 카트 */
+const SPECIAL_KART_COLOR = '#ffd166';
 
 export type GameScreen = 'title' | 'menu' | 'characters' | 'stages' | 'race' | 'tutorial' | 'result' | 'settings' | 'multiplayer' | 'lobby' | 'online';
 
@@ -356,6 +358,7 @@ export class Game {
         autopilot: this.autopilot,
         steerAssist: this.save.state.settings.steerAssist,
         screenShake: this.save.state.settings.screenShake,
+        ...(this.save.state.specialSkin ? { playerKartColor: SPECIAL_KART_COLOR } : {}),
         onRaceEnd: (standings) => this.onOnlineRaceEnd(standings),
       });
       this.online = online;
@@ -436,6 +439,7 @@ export class Game {
       items: p.get('items') !== '0',
       steerAssist: this.save.state.settings.steerAssist,
       screenShake: this.save.state.settings.screenShake,
+      ...(this.save.state.specialSkin ? { playerKartColor: SPECIAL_KART_COLOR } : {}),
       ...(laps !== undefined && laps >= 1 ? { laps: Math.floor(laps) } : {}),
       ...(seed !== undefined ? { seed } : {}),
       ...base,
@@ -511,7 +515,13 @@ export class Game {
         hitsTaken: summary.stats.hitsTaken,
         falls: summary.stats.falls,
         ledLastLap: summary.ledLastLap,
+        pressHits: summary.pressHits,
+        shortcutTaken: summary.shortcutTaken,
       });
+      if (stars >= 1 && stage.id === 10 && !this.save.state.specialSkin) {
+        this.save.state.specialSkin = true;
+        this.save.save();
+      }
       record = this.save.recordStage(stage.id, { stars, rank: summary.rank, time: summary.totalTime, bestLap: summary.bestLap });
       if (stars >= 1 && stage.unlockCharacter && this.save.unlockCharacter(stage.unlockCharacter)) unlocked = getCharacter(stage.unlockCharacter);
       const next = STAGES.find((s) => s.id === stage.id + 1);

@@ -20,6 +20,9 @@ export class ChaseCamera {
   private readonly tmp = new Vector3();
   private fov = CAM.baseFov;
   private shake = 0;
+  /** 중력 반전 구간: 화면이 천천히 뒤집힌다 */
+  flipped = false;
+  private flipAmount = 0;
 
   constructor(private readonly camera: PerspectiveCamera) {
     camera.fov = CAM.baseFov;
@@ -49,6 +52,16 @@ export class ChaseCamera {
       this.camera.position.x += (Math.random() - 0.5) * s;
       this.camera.position.y += (Math.random() - 0.5) * s;
     }
+    // 중력 반전: 시선축을 기준으로 화면을 천천히 굴린다 (up 벡터 회전)
+    this.flipAmount += ((this.flipped ? 1 : 0) - this.flipAmount) * Math.min(1, dt * 2.5);
+    const roll = this.flipAmount * Math.PI;
+    const fwdX = this.target.x - this.camera.position.x;
+    const fwdZ = this.target.z - this.camera.position.z;
+    const fl = Math.hypot(fwdX, fwdZ) || 1;
+    // 시선의 좌측 수평 벡터
+    const lx = fwdZ / fl;
+    const lz = -fwdX / fl;
+    this.camera.up.set(lx * Math.sin(roll), Math.cos(roll), lz * Math.sin(roll));
     this.camera.lookAt(this.target);
 
     const speedRatio = Math.min(1, Math.abs(sim.speed) / 30);

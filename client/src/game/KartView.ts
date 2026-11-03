@@ -98,6 +98,8 @@ export class KartView {
   private readonly mochi: Mesh;
   private readonly shield: Mesh;
   private readonly tears: Mesh;
+  private readonly blanket: Mesh;
+  private readonly zz: Mesh;
   private readonly wheelDummy = new Object3D();
   private readonly wheelMatrix = new Matrix4();
   private wheelSpin = 0;
@@ -116,11 +118,14 @@ export class KartView {
   private steerVisual = 0;
   private slopePitch = 0;
   private slopeRoll = 0;
+  /** 중력 반전 구간 (천천히 뒤집힌다) */
+  flipped = false;
+  private flipAmount = 0;
   private time = Math.random() * 10;
 
-  constructor(character: CharacterDef, shadows: boolean) {
+  constructor(character: CharacterDef, shadows: boolean, kartColorOverride?: string) {
     const tone = new Color(character.color);
-    const kartColor = tone.clone().lerp(new Color('#ff8aa6'), 0.35);
+    const kartColor = kartColorOverride ? new Color(kartColorOverride) : tone.clone().lerp(new Color('#ff8aa6'), 0.35);
 
     sharedBodyMat ??= new MeshToonMaterial({ vertexColors: true });
     const bodyMesh = new Mesh(bodyGeometry(kartColor), sharedBodyMat);
@@ -176,7 +181,15 @@ export class KartView {
     this.shield.position.y = 0.9;
     this.shield.visible = false;
 
-    this.body.add(bodyMesh, this.mochi, this.wheels, this.flames);
+    // 이불 (덮였을 때), 졸음 표시 (낮잠 구름)
+    this.blanket = new Mesh(new BoxGeometry(2.0, 0.14, 2.3), new MeshToonMaterial({ color: '#f3c98b' }));
+    this.blanket.position.set(0, 1.0, -0.1);
+    this.blanket.visible = false;
+    const zzGeom = new BoxGeometry(0.3, 0.3, 0.08);
+    this.zz = new Mesh(zzGeom, new MeshToonMaterial({ color: '#c9c3e6' }));
+    this.zz.position.set(0.5, 2.0, -0.2);
+    this.zz.visible = false;
+    this.body.add(bodyMesh, this.mochi, this.wheels, this.flames, this.blanket, this.zz);
     this.root.add(this.body, this.shield);
     this.root.rotation.order = 'YXZ';
   }
@@ -245,7 +258,10 @@ export class KartView {
       this.slopeRoll += (rollTarget - this.slopeRoll) * k;
     }
     this.root.rotation.x = this.slopePitch;
-    this.root.rotation.z = this.slopeRoll;
+    this.flipAmount += ((this.flipped ? 1 : 0) - this.flipAmount) * Math.min(1, dt * 3);
+    this.root.rotation.z = this.slopeRoll + this.flipAmount * Math.PI;
+    // 뒤집힌 만큼 위로 띄워 바닥을 뚫지 않게
+    this.root.position.y += this.flipAmount * 2.2;
 
     // 깡총
     if (this.hopVel !== 0 || this.hopY > 0) {
@@ -281,6 +297,13 @@ export class KartView {
     this.mochi.rotation.x = sim.boosting ? -0.15 : 0;
     this.mochi.rotation.z = sim.crying ? Math.sin(this.time * 20) * 0.08 : 0;
     this.tears.visible = sim.crying;
+    this.blanket.visible = sim.blanketed;
+    if (sim.blanketed) this.blanket.rotation.y = Math.sin(this.time * 6) * 0.1;
+    this.zz.visible = sim.napping;
+    if (sim.napping) {
+      this.zz.position.y = 2.0 + ((this.time * 0.8) % 0.6);
+      this.zz.rotation.y += dt * 2;
+    }
 
     // 불꽃
     this.flames.visible = sim.boosting;

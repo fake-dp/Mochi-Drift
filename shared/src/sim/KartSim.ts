@@ -34,8 +34,8 @@ export interface KartEvents {
   shieldPopped: boolean;
 }
 
-/** 피격 종류: 울음(감속+조향 흔들림) / 냠냠(정지) */
-export type HitKind = 'cry' | 'eat';
+/** 피격 종류: 울음(감속+조향 흔들림) / 냠냠(정지) / 이불(조향 둔화+감속) / 꽉 안기(감속) / 졸음(짧은 감속) */
+export type HitKind = 'cry' | 'eat' | 'blanket' | 'hug' | 'nap';
 
 export class KartSim {
   x = 0;
@@ -78,6 +78,25 @@ export class KartSim {
   invulnTimer = 0;
   /** 비눗방울 보호막 남은 시간 */
   shieldTimer = 0;
+  /** 이불: 조향 둔화 + 감속 (드리프트 연타로 단축) */
+  blanketTimer = 0;
+  /** 꽉 안기 당함: 감속 (부딪히면 해제) */
+  hugTimer = 0;
+  /** 졸음 펄스 (낮잠 구름) */
+  napTimer = 0;
+  /** 친구 소환: 무적 + 앞 방해물 제거 (연출용 타이머) */
+  friendTimer = 0;
+  /** 트랙 기믹: 이번 스텝의 바닥 그립 배율 (빙판 0.5 등). 매 스텝 외부에서 설정, 기본 1 */
+  gripMult = 1;
+  /** 트랙 기믹: 이번 스텝의 최고 속도 배율 (웅덩이 등). 매 스텝 외부에서 설정, 기본 1 */
+  surfaceSpeedMult = 1;
+  /** 트랙 기믹: 바닥 흐름 속도 (컨베이어·바람). 속도 벡터에 그대로 더해진다 */
+  flowX = 0;
+  flowZ = 0;
+  /** 이번 스텝 속도 벡터에 더해진 외부 성분 (밀침 + 흐름). 충돌 피드백에서 제외 */
+  private extraX = 0;
+  private extraZ = 0;
+  private prevDriftHeld = false;
   /** 외부 밀침 속도 (보호막 터짐·충돌 연출). 빠르게 감쇠 */
   pushX = 0;
   pushZ = 0;
@@ -113,7 +132,34 @@ export class KartSim {
     if (this.boostTimer > 0) max *= KART_TUNING.boostSpeedMult;
     if (this.offTrack) max *= KART_TUNING.offTrackSpeedMult;
     if (this.cryTimer > 0) max *= ITEM_RULES.crySpeedMult;
+    if (this.blanketTimer > 0) max *= ITEM_RULES.blanketSpeedMult;
+    if (this.hugTimer > 0) max *= ITEM_RULES.hugSpeedMult;
+    if (this.napTimer > 0) max *= ITEM_RULES.napSpeedMult;
+    max *= this.surfaceSpeedMult;
     return max;
+  }
+
+  get blanketed(): boolean {
+    return this.blanketTimer > 0;
+  }
+
+  get hugged(): boolean {
+    return this.hugTimer > 0;
+  }
+
+  get napping(): boolean {
+    return this.napTimer > 0;
+  }
+
+  get friendActive(): boolean {
+    return this.friendTimer > 0;
+  }
+
+  /** 친구 소환: 잠시 무적 + 부스트 */
+  activateFriend(duration: number): void {
+    this.friendTimer = duration;
+    this.invulnTimer = Math.max(this.invulnTimer, duration);
+    this.applyBoost(duration);
   }
 
   get boosting(): boolean {
@@ -155,12 +201,28 @@ export class KartSim {
     }
     this.events.hit = kind;
     this.invulnTimer = duration + ITEM_RULES.invulnAfterHitSec;
-    if (kind === 'cry') {
-      this.cryTimer = duration;
-    } else {
-      this.stunTimer = duration;
-      this.speed = 0;
-      this.boostTimer = 0;
+    switch (kind) {
+      case 'cry':
+        this.cryTimer = duration;
+        break;
+      case 'eat':
+        this.stunTimer = duration;
+        this.speed = 0;
+        this.boostTimer = 0;
+        break;
+      case 'blanket':
+        this.blanketTimer = duration;
+        break;
+      case 'hug':
+        this.hugTimer = duration;
+        break;
+      case 'nap':
+        // 졸음 펄스는 구름 지속 동안 반복되므로 무적을 길게 주지 않는다
+        this.napTimer = duration;
+        this.invulnTimer = Math.min(this.invulnTimer, duration);
+        break;
+      default:
+        break;
     }
     // 맞으면 드리프트는 끊긴다 (충전은 잃음)
     if (this.drifting) {
@@ -197,8 +259,14 @@ export class KartSim {
     this.cryTimer = 0;
     this.stunTimer = 0;
     this.invulnTimer = 0;
+    this.blanketTimer = 0;
+    this.hugTimer = 0;
+    this.napTimer = 0;
+    this.friendTimer = 0;
     this.pushX = 0;
     this.pushZ = 0;
+    this.flowX = 0;
+    this.flowZ = 0;
   }
 
   /** 외부에서 부스트 부여 (출발 부스터, 아이템) */
@@ -226,6 +294,15 @@ export class KartSim {
     if (this.stunTimer > 0) this.stunTimer = Math.max(0, this.stunTimer - dt);
     if (this.invulnTimer > 0) this.invulnTimer = Math.max(0, this.invulnTimer - dt);
     if (this.shieldTimer > 0) this.shieldTimer = Math.max(0, this.shieldTimer - dt);
+    if (this.hugTimer > 0) this.hugTimer = Math.max(0, this.hugTimer - dt);
+    if (this.napTimer > 0) this.napTimer = Math.max(0, this.napTimer - dt);
+    if (this.friendTimer > 0) this.friendTimer = Math.max(0, this.friendTimer - dt);
+    if (this.blanketTimer > 0) {
+      this.blanketTimer = Math.max(0, this.blanketTimer - dt);
+      // 드리프트 연타로 빨리 벗기기
+      if (input.drift && !this.prevDriftHeld) this.blanketTimer = Math.max(0, this.blanketTimer - ITEM_RULES.blanketMashReduce);
+    }
+    this.prevDriftHeld = input.drift;
     const pushDecay = Math.exp(-6 * dt);
     this.pushX *= pushDecay;
     this.pushZ *= pushDecay;
@@ -237,6 +314,8 @@ export class KartSim {
     let steer = canControl ? clamp(input.steer, -1, 1) : 0;
     // 울음: 조향이 흔들린다
     if (this.cryTimer > 0 && canControl) steer = clamp(steer + Math.sin(this.effectTime * 9) * ITEM_RULES.cryWobble, -1, 1);
+    // 이불: 조향이 둔하다. 빙판 등: 그립이 줄면 조향도 준다
+    const steerMult = (this.blanketTimer > 0 ? ITEM_RULES.blanketSteerMult : 1) * (0.45 + 0.55 * this.gripMult);
     const driftHeld = canControl && input.drift;
     const absSpeed = Math.abs(this.speed);
 
@@ -277,7 +356,7 @@ export class KartSim {
     if (this.drifting) {
       // 드리프트 방향으로 항상 돌고, 조향 입력으로 조임/풀림을 조절한다.
       const tightness = clamp(steer * this.driftDir, -1, 1); // 1: 안쪽으로 꽉, -1: 바깥으로 풀기
-      turnRate = this.driftDir * (T.driftBaseTurn + T.driftSteerRange * tightness) * this.handlingMult;
+      turnRate = this.driftDir * (T.driftBaseTurn + T.driftSteerRange * tightness) * this.handlingMult * steerMult;
       // 충전: 조향을 안쪽으로 줄수록 빨리 찬다.
       const minRatio = T.driftChargeMinRatio;
       const chargeGain = (minRatio + (1 - minRatio) * Math.max(0, tightness)) * T.driftChargeRate * this.chargeMult;
@@ -287,14 +366,16 @@ export class KartSim {
       const speedRatio = clamp(absSpeed / this.maxSpeed, 0, 1);
       const lowSpeedFactor = clamp(absSpeed / T.steerFullSpeed, 0, 1);
       const highSpeedFactor = 1 - T.steerHighSpeedLoss * speedRatio;
-      turnRate = steer * T.steerRate * this.handlingMult * lowSpeedFactor * highSpeedFactor;
+      turnRate = steer * T.steerRate * this.handlingMult * lowSpeedFactor * highSpeedFactor * steerMult;
       if (this.speed < 0) turnRate = -turnRate; // 후진 시 조향 반전
     }
     // turnRate > 0 = 오른쪽 회전 = heading 감소
     this.heading = wrapAngle(this.heading - turnRate * dt);
 
     // --- 슬립각 (드리프트 연출용 진행 방향 차이) ---
-    const slipTarget = this.drifting ? T.driftSlipAngle * this.driftDir * (0.6 + 0.4 * clamp(steer * this.driftDir, 0, 1)) : 0;
+    // 그립이 낮으면(빙판) 드리프트가 아니어도 조향 반대쪽으로 살짝 미끄러진다
+    const iceSlip = (1 - this.gripMult) * 0.35 * steer;
+    const slipTarget = (this.drifting ? T.driftSlipAngle * this.driftDir * (0.6 + 0.4 * clamp(steer * this.driftDir, 0, 1)) : 0) + iceSlip;
     const prevSlip = this.slip;
     this.slip += (slipTarget - this.slip) * Math.min(1, T.slipRate * dt);
     // 드리프트 중 슬립각이 생길 땐 차체가 코너 안쪽으로 꺾이고 진행 방향은 이어진다.
@@ -332,8 +413,15 @@ export class KartSim {
     const moveHeading = this.heading + this.slip;
     this.dirX = Math.sin(moveHeading);
     this.dirZ = Math.cos(moveHeading);
-    this.velX = this.dirX * this.speed + this.pushX;
-    this.velZ = this.dirZ * this.speed + this.pushZ;
+    this.extraX = this.pushX + this.flowX;
+    this.extraZ = this.pushZ + this.flowZ;
+    this.velX = this.dirX * this.speed + this.extraX;
+    this.velZ = this.dirZ * this.speed + this.extraZ;
+    // 기믹 배율은 매 스텝 외부에서 다시 설정한다
+    this.gripMult = 1;
+    this.surfaceSpeedMult = 1;
+    this.flowX = 0;
+    this.flowZ = 0;
   }
 
   /** 물리 엔진 없이 위치를 직접 적분한다 (테스트·서버 예측용). 클라이언트는 Rapier 결과를 쓴다 */
@@ -350,10 +438,13 @@ export class KartSim {
     this.x = x;
     this.y = y;
     this.z = z;
-    const along = actualVelX * this.dirX + actualVelZ * this.dirZ;
+    // 외부 성분(컨베이어·바람·밀침)은 의도된 속도이므로 빼고 비교한다
+    const along = (actualVelX - this.extraX) * this.dirX + (actualVelZ - this.extraZ) * this.dirZ;
     const lost = this.speed - along;
     if (lost > 0.5 && this.speed > 0) {
       this.speed = Math.max(0, along);
+      // 꽉 안기: 부딪혀서 떼어낸다
+      if (lost > ITEM_RULES.hugDetachImpact && this.hugTimer > 0) this.hugTimer = 0;
       if (this.drifting && this.speed < KART_TUNING.driftCancelSpeed) {
         // 벽에 박혀 느려지면 드리프트도 끊긴다 (충전은 잃음)
         this.drifting = false;

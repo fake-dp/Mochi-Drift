@@ -1,6 +1,13 @@
 import practice from './data/practice.json';
 import picnic from './data/picnic.json';
 import flowerHill from './data/flower-hill.json';
+import factory from './data/factory.json';
+import factoryB from './data/factory-b.json';
+import snow from './data/snow.json';
+import snowPeak from './data/snow-peak.json';
+import toyroom from './data/toyroom.json';
+import storm from './data/storm.json';
+import rainbow from './data/rainbow.json';
 import type { TrackData } from './types';
 
 export * from './types';
@@ -33,6 +40,13 @@ export const TRACKS: Record<string, TrackData> = {
     ],
   }),
   'flower-hill': flowerHill as TrackData,
+  factory: factory as TrackData,
+  'factory-b': factoryB as TrackData,
+  snow: snow as TrackData,
+  'snow-peak': snowPeak as TrackData,
+  toyroom: toyroom as TrackData,
+  storm: storm as TrackData,
+  rainbow: rainbow as TrackData,
 };
 
 export function getTrack(id: string): TrackData {

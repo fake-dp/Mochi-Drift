@@ -3,14 +3,22 @@ import { STAGES, computeStars, getStage, isStageUnlocked, type RaceSummary } fro
 import { TUTORIAL_STEPS } from './tutorial';
 import { TRACKS } from '../track';
 
-const base: RaceSummary = { rank: 1, totalTime: 100, wallHits: 0, driftBoosts: 0, instantBoosts: 0, hitsTaken: 0, falls: 0, ledLastLap: false };
+const base: RaceSummary = { rank: 1, totalTime: 100, wallHits: 0, driftBoosts: 0, instantBoosts: 0, hitsTaken: 0, falls: 0, ledLastLap: false, pressHits: 0, shortcutTaken: false };
 
 describe('stages', () => {
-  it('10개, id 1~10, 1~3만 플레이 가능하고 그 트랙은 등록되어 있다', () => {
+  it('10개 전부 플레이 가능하고 트랙이 등록되어 있다', () => {
     expect(STAGES.map((s) => s.id)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
-    const available = STAGES.filter((s) => s.available);
-    expect(available.map((s) => s.id)).toEqual([1, 2, 3]);
-    for (const s of available) expect(TRACKS[s.trackId], s.trackId).toBeDefined();
+    expect(STAGES.every((s) => s.available)).toBe(true);
+    for (const s of STAGES) expect(TRACKS[s.trackId], s.trackId).toBeDefined();
+  });
+
+  it('스테이지 4·5·7·8·10 별3 조건', () => {
+    expect(computeStars(getStage(4), { ...base, shortcutTaken: true })).toBe(3);
+    expect(computeStars(getStage(4), { ...base })).toBe(2);
+    expect(computeStars(getStage(5), { ...base, pressHits: 1 })).toBe(2);
+    expect(computeStars(getStage(7), { ...base, falls: 0 })).toBe(3);
+    expect(computeStars(getStage(8), { ...base, ledLastLap: true })).toBe(3);
+    expect(computeStars(getStage(10), { ...base, totalTime: 171 })).toBe(2);
   });
 
   it('별: 완주 1 / 3위 이내 2 / 1위+조건 3', () => {

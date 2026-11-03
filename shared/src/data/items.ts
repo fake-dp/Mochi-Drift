@@ -23,10 +23,10 @@ export const ITEMS: Record<ItemId, ItemDef> = {
   'snack-lure': { id: 'snack-lure', name: '간식 미끼', description: '뒤에 떡을 떨군다. 밟으면 멈춰서 냠냠', duration: 1.2, implemented: true, color: '#fff1d6' },
   'bubble-shield': { id: 'bubble-shield', name: '비눗방울 보호막', description: '공격 1회 방어. 터질 때 주변을 살짝 밀친다', duration: 8.0, implemented: true, color: '#b9f0ff' },
   'courage-boost': { id: 'courage-boost', name: '용기 부스터', description: '부스트. 순위가 낮을수록 더 길고 강하다', duration: 1.0, durationMax: 2.5, implemented: true, color: '#ffa94d' },
-  blanket: { id: 'blanket', name: '이불 덮기', description: '앞 차에 이불을 덮어 조향을 둔하게', duration: 2.0, implemented: false, color: '#f3c98b' },
-  hug: { id: 'hug', name: '꽉 안기', description: '옆 차에 달라붙어 속도를 빼앗는다', duration: 2.5, implemented: false, color: '#ff9fb6' },
-  'nap-cloud': { id: 'nap-cloud', name: '낮잠 구름', description: '1등 머리 위에 졸음 구름', duration: 4.0, implemented: false, color: '#c9c3e6' },
-  'friend-call': { id: 'friend-call', name: '친구 소환', description: '친구가 뒤에서 밀어준다', duration: 2.0, implemented: false, color: '#9fd39a' },
+  blanket: { id: 'blanket', name: '이불 덮기', description: '바로 앞 차에 날아가 이불을 덮는다. 조향 둔화 + 감속. 드리프트 연타로 빨리 벗긴다', duration: 2.0, implemented: true, color: '#f3c98b' },
+  hug: { id: 'hug', name: '꽉 안기', description: '가장 가까운 옆 차에 달라붙어 속도를 빼앗는다. 부딪히면 떨어진다', duration: 2.5, implemented: true, color: '#ff9fb6' },
+  'nap-cloud': { id: 'nap-cloud', name: '낮잠 구름', description: '1등 머리 위를 따라가며 졸음 감속. 지붕 아래를 지나면 사라진다', duration: 4.0, implemented: true, color: '#c9c3e6' },
+  'friend-call': { id: 'friend-call', name: '친구 소환', description: '친구가 뒤에서 밀어주고 앞의 방해물을 치운다', duration: 2.0, implemented: true, color: '#9fd39a' },
 };
 
 /** 아이템 슬롯 수 (기획서: 최대 2칸) */
@@ -58,6 +58,32 @@ export const ITEM_RULES = {
   /** 보호막 터질 때 밀치는 반경·세기 */
   shieldPopRadius: 4.5,
   shieldPopPush: 9,
+
+  /** 이불: 조향 배율·최고 속도 배율, 드리프트 연타 1회당 줄어드는 시간 */
+  blanketSteerMult: 0.4,
+  blanketSpeedMult: 0.7,
+  blanketMashReduce: 0.35,
+  /** 이불 투사체: 앞 차를 찾는 거리, 비행 속도, 추적 회전(1/s), 수명 */
+  blanketSeekRange: 45,
+  blanketSpeed: 34,
+  blanketTurn: 5,
+  blanketLifeSec: 3.0,
+  blanketHitRadius: 2.0,
+
+  /** 꽉 안기: 붙을 수 있는 거리, 피해자 속도 배율, 사용자 부스트 지속 */
+  hugRange: 12,
+  hugSpeedMult: 0.75,
+  hugUserBoostSec: 1.2,
+  /** 부딪혀서 떼어내는 충격 (속도 손실 m/s) */
+  hugDetachImpact: 4,
+
+  /** 낮잠 구름: 졸음 주기·지속·속도 배율 */
+  napPulseEverySec: 1.0,
+  napPulseSec: 0.5,
+  napSpeedMult: 0.55,
+
+  /** 친구 소환: 부스트 세기(지속은 ITEMS 의 duration), 앞 방해물 제거 거리 */
+  friendClearAhead: 14,
 } as const;
 
 /** 순위 구간: 상위(1~2) / 중위 / 하위(끝 2명) */
@@ -70,15 +96,15 @@ export function rankBucket(rank: number, total: number): RankBucket {
   return 'mid';
 }
 
-/** 구간별 확률 (가중치, 합이 1일 필요 없음). 앞 순위는 방어형, 뒤 순위는 역전형 */
+/** 구간별 확률 (가중치, 합이 1일 필요 없음). 앞 순위는 방어형, 뒤 순위는 역전형 (기획서 §7 "주로 나오는 순위") */
 export const ITEM_WEIGHTS: Record<RankBucket, Partial<Record<ItemId, number>>> = {
-  top: { 'bubble-shield': 45, 'snack-lure': 40, 'cry-bomb': 12, 'courage-boost': 3 },
-  mid: { 'cry-bomb': 40, 'snack-lure': 25, 'bubble-shield': 20, 'courage-boost': 15 },
-  bottom: { 'courage-boost': 50, 'cry-bomb': 30, 'bubble-shield': 12, 'snack-lure': 8 },
+  top: { 'bubble-shield': 34, 'snack-lure': 34, 'cry-bomb': 10, blanket: 6, hug: 8, 'courage-boost': 3, 'nap-cloud': 2, 'friend-call': 3 },
+  mid: { 'cry-bomb': 24, blanket: 18, hug: 16, 'snack-lure': 14, 'bubble-shield': 12, 'courage-boost': 8, 'nap-cloud': 4, 'friend-call': 4 },
+  bottom: { 'courage-boost': 24, 'nap-cloud': 20, 'friend-call': 18, blanket: 12, 'cry-bomb': 12, hug: 6, 'bubble-shield': 5, 'snack-lure': 3 },
 };
 
 /** "좋은 아이템" (누룽 특성이 확률을 올리는 대상) */
-export const LUCKY_ITEMS: readonly ItemId[] = ['courage-boost', 'bubble-shield'];
+export const LUCKY_ITEMS: readonly ItemId[] = ['courage-boost', 'bubble-shield', 'friend-call', 'nap-cloud'];
 
 /**
  * 순위·아이템운으로 아이템을 뽑는다.

@@ -28,6 +28,9 @@ export class RemoteKart {
   readonly isPlayer = false;
   readonly respawnTimer = 0;
   pathIndex = 0;
+  progress = 0;
+  rank = 1;
+  underRoof = false;
   private readonly buffer: Snapshot[] = [];
   private lastX = NaN;
   private lastZ = NaN;
@@ -52,6 +55,11 @@ export class RemoteKart {
     this.sim.cryTimer = p.crying ? 1 : 0;
     this.sim.stunTimer = p.stunned ? 1 : 0;
     this.sim.shieldTimer = p.shielded ? 2 : 0;
+    this.sim.blanketTimer = p.blanketed ? 1 : 0;
+    this.sim.hugTimer = p.hugged ? 1 : 0;
+    this.sim.napTimer = p.napping ? 1 : 0;
+    this.sim.friendTimer = p.friend ? 1 : 0;
+    this.rank = p.rank;
     if (p.x === this.lastX && p.z === this.lastZ && p.heading === this.lastHeading) return;
     this.lastX = p.x;
     this.lastZ = p.z;

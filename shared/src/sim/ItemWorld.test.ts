@@ -8,7 +8,8 @@ const path = TrackPath.fromData(data, 1);
 const boxes = itemBoxPositions(data, path);
 
 function actor(id: string, x: number, z: number, extra: Partial<ItemActor> = {}): ItemActor {
-  return { id, x, y: 0, z, heading: 0, speed: 20, shielded: false, invulnerable: false, inactive: false, luck: 3, pathIndex: path.nearestIndex(x, z), ...extra };
+  const pathIndex = path.nearestIndex(x, z);
+  return { id, x, y: 0, z, heading: 0, speed: 20, shielded: false, invulnerable: false, inactive: false, luck: 3, pathIndex, progress: path.progressAt(x, z, pathIndex), rank: 1, underRoof: false, ...extra };
 }
 
 describe('ItemWorld', () => {
@@ -111,5 +112,93 @@ describe('ItemWorld', () => {
     expect(evs[0]).toMatchObject({ type: 'use', item: 'courage-boost', boostDuration: 2.5 });
     expect(evs[1]).toMatchObject({ type: 'use', item: 'bubble-shield', shieldDuration: 8 });
     expect(w.heldItem('a')).toBeNull();
+  });
+});
+
+describe('ItemWorld 새 아이템 4종', () => {
+  it('이불은 앞 차를 추적해 맞히고 blanket 피격', () => {
+    const w = new ItemWorld(path, data.width / 2, boxes);
+    w.register('a');
+    w.register('b');
+    w.grant('a', 'blanket');
+    const s = path.samples[40]!;
+    const h = Math.atan2(s.tx, s.tz);
+    const a = actor('a', s.x, s.z, { heading: h, speed: 20 });
+    const t = path.samples[70]!;
+    // 앞 차가 옆으로 비껴 있어도 추적한다
+    const b = actor('b', t.x + t.nx * 3, t.z + t.nz * 3, { heading: h, rank: 1 });
+    w.update(0.01, [a, b]);
+    expect(w.use(a, 5, 8)).toBe('blanket');
+    const useEv = w.drainEvents()[0]!;
+    expect(useEv.type === 'use' && useEv.spawn?.kind).toBe('blanket');
+    let hit = null;
+    for (let i = 0; i < 180 && !hit; i++) {
+      w.update(1 / 60, [a, b]);
+      hit = w.drainEvents().find((e) => e.type === 'hit') ?? null;
+    }
+    expect(hit).toMatchObject({ type: 'hit', id: 'b', kind: 'blanket' });
+  });
+
+  it('꽉 안기는 옆 차를 느리게, 사용자는 짧은 부스트', () => {
+    const w = new ItemWorld(path, data.width / 2, boxes);
+    w.register('a');
+    w.register('b');
+    w.grant('a', 'hug');
+    const a = actor('a', 0, 0);
+    const b = actor('b', 4, 0);
+    w.update(0.01, [a, b]);
+    w.use(a, 5, 8);
+    const evs = w.drainEvents();
+    expect(evs.find((e) => e.type === 'hit')).toMatchObject({ id: 'b', kind: 'hug' });
+    expect(evs.find((e) => e.type === 'use')).toMatchObject({ boostDuration: ITEM_RULES.hugUserBoostSec });
+    // 옆에 아무도 없으면 허탕
+    const w2 = new ItemWorld(path, data.width / 2, boxes);
+    w2.register('a');
+    w2.grant('a', 'hug');
+    w2.update(0.01, [a]);
+    w2.use(a, 5, 8);
+    expect(w2.drainEvents().some((e) => e.type === 'hit')).toBe(false);
+  });
+
+  it('낮잠 구름은 1등을 따라가며 졸음 펄스, 지붕 아래면 사라진다', () => {
+    const w = new ItemWorld(path, data.width / 2, boxes);
+    w.register('a');
+    w.register('b');
+    w.grant('a', 'nap-cloud');
+    const a = actor('a', 0, 0, { rank: 8 });
+    const b = actor('b', 50, 0, { rank: 1 });
+    w.update(0.01, [a, b]);
+    w.use(a, 8, 8);
+    expect(w.drainEvents().find((e) => e.type === 'cloud')).toMatchObject({ id: 'b', active: true });
+    let pulses = 0;
+    for (let i = 0; i < 120; i++) {
+      w.update(1 / 60, [a, b]);
+      pulses += w.drainEvents().filter((e) => e.type === 'hit' && e.kind === 'nap').length;
+    }
+    expect(pulses).toBeGreaterThanOrEqual(2);
+    b.underRoof = true;
+    w.update(1 / 60, [a, b]);
+    expect(w.drainEvents().find((e) => e.type === 'cloud')).toMatchObject({ id: 'b', active: false });
+    expect(w.clouds).toHaveLength(0);
+  });
+
+  it('친구 소환은 앞의 투사체를 치운다', () => {
+    const w = new ItemWorld(path, data.width / 2, boxes);
+    w.register('a');
+    w.register('b');
+    w.grant('a', 'friend-call');
+    w.grant('b', 'snack-lure');
+    const s = path.samples[40]!;
+    const h = Math.atan2(s.tx, s.tz);
+    const a = actor('a', s.x, s.z, { heading: h });
+    const b = actor('b', s.x + s.tx * 6, s.z + s.tz * 6, { heading: h });
+    w.update(0.01, [a, b]);
+    w.use(b, 1, 8); // b 가 앞에서 미끼를 떨군다 (a 의 3.4 m 앞)
+    w.drainEvents();
+    expect(w.activeProjectiles).toBe(1);
+    w.use(a, 8, 8);
+    expect(w.drainEvents().find((e) => e.type === 'use')).toMatchObject({ item: 'friend-call', friendDuration: 2 });
+    w.update(1 / 60, [a, b]);
+    expect(w.activeProjectiles).toBe(0);
   });
 });

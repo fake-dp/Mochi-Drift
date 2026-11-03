@@ -14,8 +14,8 @@ function seeded(seed: number): () => number {
 }
 
 describe('items', () => {
-  it('구현된 아이템은 4종', () => {
-    expect(Object.values(ITEMS).filter((i) => i.implemented).map((i) => i.id)).toEqual(['cry-bomb', 'snack-lure', 'bubble-shield', 'courage-boost']);
+  it('아이템 8종 전부 구현', () => {
+    expect(Object.values(ITEMS).filter((i) => i.implemented)).toHaveLength(8);
   });
 
   it('순위 구간: 1~2위 top, 끝 2명 bottom, 나머지 mid', () => {
@@ -47,6 +47,7 @@ describe('items', () => {
     const bottom = count(8);
     const top = count(1);
     expect(bottom['courage-boost']!).toBeGreaterThan(bottom['snack-lure']! * 3);
+    expect(bottom['nap-cloud']! + bottom['friend-call']!).toBeGreaterThan(bottom['hug']! * 3);
     expect(top['bubble-shield']! + top['snack-lure']!).toBeGreaterThan(top['cry-bomb']! * 3);
     // 누룽(아이템운 5)은 좋은 아이템이 더 자주
     const lucky = count(4, 5);

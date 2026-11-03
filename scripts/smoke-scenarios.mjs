@@ -21,9 +21,62 @@ export async function runScenario(name, page, helpers) {
       return stagesScenario(page, helpers);
     case 'touch':
       return touchScenario(page, helpers);
+    case 'stages2':
+      return stages2Scenario(page, helpers);
     default:
       throw new Error(`알 수 없는 시나리오: ${name}`);
   }
+}
+
+// ------------------------------------------------------------------ M7
+
+/** 스테이지 4~10 을 자동 조향으로 완주 (봇 3·1랩). 기믹 통계와 드로우콜을 기록한다 */
+async function stages2Scenario(page, { sleep, outDir }) {
+  const base = page.url().split('?')[0];
+  const results = [];
+  for (let id = 4; id <= 10; id++) {
+    await page.goto(`${base}?debug&autopilot&bots=3&laps=1&seed=4&stage=${id}`);
+    await page.waitForFunction(() => window.__mochi?.race && window.__mochi.race.phase === 'racing', null, { timeout: 30000, polling: 100 });
+    await sleep(2500);
+    const start = await page.evaluate(() => ({ draw: window.__mochi.drawCalls, track: window.__mochi.race.options.track.id, hazards: window.__mochi.race.hazards.debugCounts }));
+    await page.screenshot({ path: `${outDir}/smoke-stage${id}-race.png` });
+    let maxDraw = start.draw;
+    let flipSeen = false;
+    const t0 = Date.now();
+    let done = false;
+    while (Date.now() - t0 < 300000) {
+      await sleep(400);
+      const s = await page.evaluate(() => ({ screen: window.__mochi.screen, draw: window.__mochi.drawCalls, flip: window.__mochi.player?.flipped ?? false }));
+      maxDraw = Math.max(maxDraw, s.draw);
+      if (s.flip && !flipSeen) {
+        flipSeen = true;
+        await page.screenshot({ path: `${outDir}/smoke-stage${id}-flip.png` });
+      }
+      if (s.screen === 'result') {
+        done = true;
+        break;
+      }
+    }
+    if (!done) throw new Error(`스테이지 ${id} 를 제한 시간 안에 완주하지 못함`);
+    await sleep(300);
+    const r = await page.evaluate(() => {
+      const lr = window.__mochi.lastResult;
+      return { stageId: lr.stageId, rank: lr.summary.rank, stars: lr.stars, time: lr.summary.totalTime, stats: lr.summary.stats, skin: Boolean(window.__mochi.save.state.specialSkin), unlocked: [...window.__mochi.save.state.unlockedCharacters] };
+    });
+    await page.screenshot({ path: `${outDir}/smoke-stage${id}-result.png` });
+    const row = { stage: id, track: start.track, hazards: start.hazards, rank: r.rank, stars: r.stars, time: r.time.toFixed(1), hazardHits: r.stats.hazardHits, pressHits: r.stats.pressHits, shortcut: r.stats.shortcutTaken, falls: r.stats.falls, jumps: r.stats.jumps, maxDraw, flipSeen, seconds: ((Date.now() - t0) / 1000).toFixed(0) };
+    console.log(`[smoke] stage ${id}`, row);
+    results.push({ ...row, skin: r.skin, unlocked: r.unlocked });
+    if (r.stageId !== id) throw new Error(`결과 스테이지가 ${id} 가 아님`);
+    if (r.stars < 1) throw new Error(`스테이지 ${id} 별 0`);
+    if (maxDraw > 150) throw new Error(`스테이지 ${id} 드로우콜 ${maxDraw} > 150`);
+  }
+  const last = results[results.length - 1];
+  console.log('[smoke] stages2: 해금 캐릭터', last.unlocked, '특별 스킨', last.skin);
+  // 이 시나리오는 스테이지 4부터 새 저장소로 시작하므로 기본 3명 + 누룽(4)·뽀짝(6)·꼬물(8) = 6명이어야 한다
+  for (const id of ['nurung', 'bbojjak', 'kkomul']) if (!last.unlocked.includes(id)) throw new Error(`${id} 가 해금되지 않음`);
+  if (!last.skin) throw new Error('스테이지 10 클리어 후 특별 스킨이 저장되지 않음');
+  if (!results.find((r) => r.stage === 10).flipSeen) throw new Error('스테이지 10 중력 반전 구간이 감지되지 않음');
 }
 
 /** 시나리오별 브라우저 컨텍스트 (모바일 에뮬레이션 등) */
@@ -47,6 +100,8 @@ export function scenarioQuery(name) {
       return '&autopilot&bots=3&laps=1&seed=3';
     case 'touch':
       return '&race&bots=3&laps=1&seed=5';
+    case 'stages2':
+      return '&autopilot&bots=3&laps=1&seed=4&stage=4';
     default:
       return '';
   }

@@ -12,6 +12,7 @@ import { ItemSystem, type ItemEvent } from '../items/ItemSystem';
 import { itemBoxPositions } from '@shared/sim/ItemWorld';
 import { JUMP_RAMP_LENGTH } from '../tracks/TrackBuilder';
 import { buildTrack } from '../tracks/TrackBuilder';
+import { Hazards } from '../tracks/Hazards';
 import { Hud } from '../ui/Hud';
 import { PauseScreen } from '../ui/PauseScreen';
 import { ResultScreen, type StandingRow } from '../ui/ResultScreen';
@@ -50,6 +51,8 @@ export interface RaceOptions {
   steerAssist?: boolean;
   /** 충돌 시 카메라 흔들림 */
   screenShake?: boolean;
+  /** 플레이어 카트 색 덮어쓰기 (스테이지 10 보상 특별 스킨) */
+  playerKartColor?: string;
 }
 
 /** 완주 요약 (스테이지 별·기록·결과 화면) */
@@ -62,6 +65,8 @@ export interface RaceSummaryData {
   stats: PlayerKart['stats'];
   standings: StandingRow[];
   ledLastLap: boolean;
+  pressHits: number;
+  shortcutTaken: boolean;
   trackName: string;
   characterName: string;
 }
@@ -92,6 +97,7 @@ export class Race {
   readonly countdown = new Countdown();
   readonly hud: Hud;
   readonly items: ItemSystem | null;
+  readonly hazards: Hazards;
   readonly totalLaps: number;
   phase: RacePhase = 'countdown';
   paused = false;
@@ -158,6 +164,10 @@ export class Race {
     if (built.walls) physics.addStaticTrimesh(built.walls.vertices, built.walls.indices, { sensor: false });
     physics.addGroundBox(400, 0.5, 400, 0, data.groundY - 0.5, 0);
 
+    // 트랙 기믹
+    this.hazards = new Hazards(data, this.path, data.width / 2, quality.shadows);
+    world.scene.add(this.hazards.group);
+
     // 아이템
     if (options.items && data.itemRows.length > 0) {
       this.items = new ItemSystem(this.path, data.width / 2, itemBoxPositions(data, this.path), quality.shadows, true, this.rand);
@@ -191,7 +201,7 @@ export class Race {
       this.bots.push(new BotDriver(kart, this.path, options.botDifficulty, laneOffset, this.rand));
     });
 
-    const player = new PlayerKart(options.character, physics, this.path, data.width / 2, quality.shadows, spawnPose(total - 1));
+    const player = new PlayerKart(options.character, physics, this.path, data.width / 2, quality.shadows, spawnPose(total - 1), options.playerKartColor);
     player.isPlayer = true;
     player.sim.controlEnabled = false;
     this.addKart(player);
@@ -237,6 +247,7 @@ export class Race {
 
   private addKart(kart: PlayerKart): void {
     this.karts.push(kart);
+    kart.surfaceHook = (k, dt) => this.hazards.apply(k, dt);
     this.trackers.push(new LapTracker(this.path, this.options.track.checkpointCount, this.totalLaps));
     this.world.scene.add(kart.view.root);
     this.items?.register(kart);
@@ -283,6 +294,9 @@ export class Race {
     if (this.items && this.phase === 'racing' && !this.autopilot && input.itemPressed) {
       if (this.items.use(player, this.rank, total)) player.stats.itemsUsed++;
     }
+
+    // 기믹 물체 이동 (레이스 시간 기준)
+    this.hazards.update(dt, this.raceTime);
 
     // 입력 결정 → 물리 전 처리
     const playerRaceDist = this.raceDistance(playerIdx);
@@ -454,6 +468,9 @@ export class Race {
       });
     });
     this.ranking = computeRanking(entries).map(Number);
+    this.ranking.forEach((ki, pos) => {
+      this.karts[ki]!.rank = pos + 1;
+    });
     this.rank = this.ranking.indexOf(this.playerIndex) + 1;
     this.hud.setRank(this.rank, this.karts.length);
   }
@@ -528,6 +545,8 @@ export class Race {
       stats: { ...this.player.stats },
       standings,
       ledLastLap: this.ledLastLap,
+      pressHits: this.player.stats.pressHits,
+      shortcutTaken: this.player.stats.shortcutTaken,
       trackName: this.options.track.name,
       characterName: this.options.character.name,
     };
@@ -552,8 +571,12 @@ export class Race {
   render(alpha: number, frameDt: number): void {
     const player = this.player;
     const dt = this.paused ? 0 : frameDt;
-    for (const kart of this.karts) kart.view.update(kart.sim, alpha, dt, kart.groundNormal);
+    for (const kart of this.karts) {
+      kart.view.flipped = kart.flipped;
+      kart.view.update(kart.sim, alpha, dt, kart.groundNormal);
+    }
     this.visualPos.copy(player.view.root.position);
+    this.camera.flipped = player.flipped;
     if (!this.paused) this.camera.update(player.sim, this.visualPos, player.view.root.rotation.y, this.lookBack, frameDt);
     this.world.sun.position.set(this.visualPos.x + 40, 70, this.visualPos.z + 30);
     this.world.sun.target.position.copy(this.visualPos);
@@ -582,13 +605,15 @@ export class Race {
       `speed ${(s.speed * 3.6).toFixed(0)} km/h  ${s.offTrack ? 'OFF' : 'on'}-track  progress ${this.player.progress.toFixed(1)}m  item ${held}\n` +
       `drift ${s.drifting ? `L${s.driftLevel} ${s.driftCharge.toFixed(2)}s` : '-'}  boost ${s.boostTimer.toFixed(2)}  steer ${this.lastSteer.toFixed(2)}${this.autopilot ? ' [autopilot]' : ''}\n` +
       `status${s.crying ? ' cry' : ''}${s.stunned ? ' stun' : ''}${s.shielded ? ' shield' : ''}${s.invulnerable ? ' invuln' : ''}  bots ${this.bots.length} (lv${this.options.botDifficulty})\n` +
-      `drift boosts ${this.player.stats.driftBoosts}  instant ${this.player.stats.instantBoosts}  wall hits ${this.player.stats.wallHits}  items ${this.player.stats.itemsUsed}  hits ${this.player.stats.hitsTaken}`
+      `drift boosts ${this.player.stats.driftBoosts}  instant ${this.player.stats.instantBoosts}  wall hits ${this.player.stats.wallHits}  items ${this.player.stats.itemsUsed}  hits ${this.player.stats.hitsTaken}\n` +
+      `hazard hits ${this.player.stats.hazardHits}  press ${this.player.stats.pressHits}  shortcut ${this.player.stats.shortcutTaken}  jumps ${this.player.stats.jumps}  falls ${this.player.stats.falls}  ${this.hazards.debugCounts}${this.player.flipped ? '  FLIP' : ''}`
     );
   }
 
   dispose(): void {
     this.world.scene.remove(this.trackGroup);
     this.world.scene.remove(this.sparks.points);
+    this.world.scene.remove(this.hazards.group);
     if (this.items) this.world.scene.remove(this.items.group);
     for (const k of this.karts) this.world.scene.remove(k.view.root);
     this.hud.dispose();

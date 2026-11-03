@@ -21,6 +21,8 @@ export interface SaveState {
   touchInit?: boolean;
   /** 멀티플레이 닉네임 */
   nickname?: string;
+  /** 스테이지 10 클리어 보상: 특별 카트 스킨 */
+  specialSkin?: boolean;
   settings: {
     autoAccelerate: boolean;
     screenShake: boolean;

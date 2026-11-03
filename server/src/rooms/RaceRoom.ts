@@ -44,6 +44,10 @@ export class PlayerState extends Schema {
   @type('boolean') crying = false;
   @type('boolean') stunned = false;
   @type('boolean') shielded = false;
+  @type('boolean') blanketed = false;
+  @type('boolean') hugged = false;
+  @type('boolean') napping = false;
+  @type('boolean') friend = false;
   @type('number') lap = 1;
   @type('number') cpPassed = 0;
   @type('number') rank = 1;
@@ -80,6 +84,10 @@ interface ServerKart {
   stun: number;
   invuln: number;
   shield: number;
+  blanket: number;
+  hug: number;
+  nap: number;
+  friend: number;
   lastUpdate: number;
   strikes: number;
   lastValid: { x: number; z: number };
@@ -159,7 +167,14 @@ export class RaceRoom extends Room<{ state: RaceState; metadata: { code: string;
     const data = getTrack(trackId);
     this.path = TrackPath.fromData(data, 1);
     this.halfWidth = data.width / 2;
+    this.roofs = (data.roofs ?? []).map((r) => [r.from * this.path.totalLength, r.to * this.path.totalLength]);
     if (resetLaps) this.state.laps = data.laps;
+  }
+
+  private roofs: Array<[number, number]> = [];
+
+  private isUnderRoof(progress: number): boolean {
+    return this.roofs.some(([a, b]) => progress >= a && progress <= b);
   }
 
   override onJoin(client: Client, options?: JoinOptions): void {
@@ -270,7 +285,7 @@ export class RaceRoom extends Room<{ state: RaceState; metadata: { code: string;
       p.rank = ordered.length;
       p.slots = ',';
       p.roulette = 0;
-      p.crying = p.stunned = p.shielded = false;
+      p.crying = p.stunned = p.shielded = p.blanketed = p.hugged = p.napping = p.friend = false;
       const pose = this.gridPose(gridIndex++, data.gridStartOffset);
       p.x = pose.x;
       p.y = pose.y;
@@ -287,6 +302,10 @@ export class RaceRoom extends Room<{ state: RaceState; metadata: { code: string;
         stun: 0,
         invuln: 0,
         shield: 0,
+        blanket: 0,
+        hug: 0,
+        nap: 0,
+        friend: 0,
         lastUpdate: this.clock.currentTime,
         strikes: 0,
         lastValid: { x: p.x, z: p.z },
@@ -375,6 +394,9 @@ export class RaceRoom extends Room<{ state: RaceState; metadata: { code: string;
       inactive: !p.connected,
       luck: CHARACTERS.find((c) => c.id === p.characterId)?.stats.luck ?? 3,
       pathIndex: k.pathIndex,
+      progress: k.progress,
+      rank: p.rank,
+      underRoof: this.isUnderRoof(k.progress),
     };
   }
 
@@ -456,13 +478,21 @@ export class RaceRoom extends Room<{ state: RaceState; metadata: { code: string;
       k.stun = Math.max(0, k.stun - dt);
       k.invuln = Math.max(0, k.invuln - dt);
       k.shield = Math.max(0, k.shield - dt);
+      k.blanket = Math.max(0, k.blanket - dt);
+      k.hug = Math.max(0, k.hug - dt);
+      k.nap = Math.max(0, k.nap - dt);
+      k.friend = Math.max(0, k.friend - dt);
       const p = k.state;
-      const crying = k.cry > 0;
-      const stunned = k.stun > 0;
-      const shielded = k.shield > 0;
-      if (p.crying !== crying) p.crying = crying;
-      if (p.stunned !== stunned) p.stunned = stunned;
-      if (p.shielded !== shielded) p.shielded = shielded;
+      const flags: Array<['crying' | 'stunned' | 'shielded' | 'blanketed' | 'hugged' | 'napping' | 'friend', boolean]> = [
+        ['crying', k.cry > 0],
+        ['stunned', k.stun > 0],
+        ['shielded', k.shield > 0],
+        ['blanketed', k.blanket > 0],
+        ['hugged', k.hug > 0],
+        ['napping', k.nap > 0],
+        ['friend', k.friend > 0],
+      ];
+      for (const [key, v] of flags) if (p[key] !== v) p[key] = v;
     }
 
     // 아이템
@@ -478,9 +508,26 @@ export class RaceRoom extends Room<{ state: RaceState; metadata: { code: string;
         switch (ev.type) {
           case 'hit':
             if (k) {
-              if (ev.kind === 'cry') k.cry = ev.duration;
-              else k.stun = ev.duration;
-              k.invuln = ev.duration + ITEM_RULES.invulnAfterHitSec;
+              switch (ev.kind) {
+                case 'cry':
+                  k.cry = ev.duration;
+                  break;
+                case 'eat':
+                  k.stun = ev.duration;
+                  break;
+                case 'blanket':
+                  k.blanket = ev.duration;
+                  break;
+                case 'hug':
+                  k.hug = ev.duration;
+                  break;
+                case 'nap':
+                  k.nap = ev.duration;
+                  break;
+                default:
+                  break;
+              }
+              if (ev.kind !== 'nap') k.invuln = ev.duration + ITEM_RULES.invulnAfterHitSec;
               k.shield = 0;
             }
             break;
@@ -492,6 +539,10 @@ export class RaceRoom extends Room<{ state: RaceState; metadata: { code: string;
             break;
           case 'use':
             if (k && ev.shieldDuration) k.shield = ev.shieldDuration;
+            if (k && ev.friendDuration) {
+              k.friend = ev.friendDuration;
+              k.invuln = Math.max(k.invuln, ev.friendDuration);
+            }
             break;
           default:
             break;

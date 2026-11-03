@@ -42,7 +42,7 @@ export class PlayerKart {
   /** 지면에 닿아 있는지 (레이캐스트) */
   grounded = true;
   /** 주행 통계 (별 조건·튜토리얼 판정·스모크 테스트에 사용) */
-  readonly stats = { driftBoosts: 0, instantBoosts: 0, maxDriftLevel: 0, wallHits: 0, falls: 0, itemsUsed: 0, hitsTaken: 0, jumps: 0 };
+  readonly stats = { driftBoosts: 0, instantBoosts: 0, maxDriftLevel: 0, wallHits: 0, falls: 0, itemsUsed: 0, hitsTaken: 0, jumps: 0, pressHits: 0, hazardHits: 0, shortcutTaken: false };
   /** 지면 법선 (경사 기울기 연출) */
   readonly groundNormal = new Vector3(0, 1, 0);
   private launchVy = 0;
@@ -54,6 +54,16 @@ export class PlayerKart {
   name: string;
   /** 거의 멈춘 채로 보낸 시간 (봇 막힘 감지) */
   stuckTime = 0;
+  /** 현재 순위 (아이템 판정용, Race 가 갱신) */
+  rank = 1;
+  /** 중심선 기준 좌우 거리 (왼쪽 +) */
+  lateral = 0;
+  /** 기믹 적용 훅: sim.step 직전에 호출 */
+  surfaceHook: ((kart: PlayerKart, dt: number) => void) | null = null;
+  /** 중력 반전 구간 안 (연출) */
+  flipped = false;
+  /** 지붕 아래인지 (낮잠 구름 해제, 기믹 시스템이 갱신) */
+  underRoof = false;
   /** 공중일 때 수직 속도 */
   private vy = 0;
 
@@ -71,9 +81,10 @@ export class PlayerKart {
     private readonly halfWidth: number,
     shadows: boolean,
     spawn: Pose,
+    kartColor?: string,
   ) {
     this.sim = new KartSim(character);
-    this.view = new KartView(character, shadows);
+    this.view = new KartView(character, shadows, kartColor);
     this.name = character.name;
     this.netId = `k${PlayerKart.nextId++}`;
     const mass = KART_TUNING.baseMass * statToMultiplier(character.stats.weight) ** 3;
@@ -114,8 +125,11 @@ export class PlayerKart {
     this.pathIndex = this.path.nearestIndex(sim.x, sim.z, this.pathIndex);
     const lateral = this.path.lateralOffset(sim.x, sim.z, this.pathIndex);
     sim.offTrack = Math.abs(lateral) > this.halfWidth;
+    this.lateral = lateral;
     this.prevProgress = this.progress;
     this.progress = this.path.progressAt(sim.x, sim.z, this.pathIndex);
+    // 트랙 기믹 (그립·흐름·웅덩이·지름길 등)
+    this.surfaceHook?.(this, dt);
 
     sim.step(input, dt);
     const ev = sim.events;
