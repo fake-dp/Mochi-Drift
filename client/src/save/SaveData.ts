@@ -17,9 +17,13 @@ export interface SaveState {
   unlockedCharacters: CharacterId[];
   stages: Record<number, StageRecord>;
   lastCharacter: CharacterId;
+  /** 터치 기기 기본값(자동 가속)을 한 번 적용했는지 */
+  touchInit?: boolean;
   settings: {
     autoAccelerate: boolean;
     screenShake: boolean;
+    steerAssist: boolean;
+    mirrorTouch: boolean;
   };
 }
 
@@ -33,7 +37,7 @@ function defaultState(): SaveState {
     unlockedCharacters: CHARACTERS.filter((c) => c.unlockedByDefault).map((c) => c.id),
     stages: {},
     lastCharacter: 'kong',
-    settings: { autoAccelerate: false, screenShake: true },
+    settings: { autoAccelerate: false, screenShake: true, steerAssist: false, mirrorTouch: false },
   };
 }
 
@@ -129,6 +133,11 @@ export class SaveData {
 
   setTutorialDone(): void {
     this.state.tutorialDone = true;
+    this.save();
+  }
+
+  setSettings(settings: SaveState['settings']): void {
+    this.state.settings = { ...settings };
     this.save();
   }
 

@@ -46,6 +46,10 @@ export interface RaceOptions {
   onFinish?: (summary: RaceSummaryData) => void;
   /** 매 고정 스텝 뒤 호출 (튜토리얼 미션 판정) */
   onStep?: (race: Race, dt: number) => void;
+  /** 조향 보조: 벽에 가까워지면 안쪽으로 살짝 (접근성) */
+  steerAssist?: boolean;
+  /** 충돌 시 카메라 흔들림 */
+  screenShake?: boolean;
 }
 
 /** 완주 요약 (스테이지 별·기록·결과 화면) */
@@ -124,6 +128,7 @@ export class Race {
   private lookBack = false;
   private lastSteer = 0;
   private autoItemHold = 0;
+  private readonly assistInput = { throttle: 0, steer: 0, drift: false, throttlePressed: false };
   private onRestart: (() => void) | null = null;
   /** 완주 순서 (카트 인덱스) */
   private readonly finishOrder: number[] = [];
@@ -287,6 +292,20 @@ export class Race {
       if (kart === player) {
         const useAuto = this.autopilot || this.phase === 'finished';
         kartInput = useAuto ? this.autopilotCtl.compute(player.sim, player.progress, dt) : input;
+        if (!useAuto && this.options.steerAssist) {
+          // 조향 보조: 도로 가장자리 2.2 m 안쪽부터 중앙 쪽으로 밀어준다
+          const lateral = this.path.lateralOffset(player.sim.x, player.sim.z, player.pathIndex);
+          const edge = this.options.track.width / 2 - 2.2;
+          if (Math.abs(lateral) > edge) {
+            const strength = Math.min(1, (Math.abs(lateral) - edge) / 2) * 0.45;
+            // 왼쪽(+)에 있으면 오른쪽(steer +)으로
+            this.assistInput.throttle = kartInput.throttle;
+            this.assistInput.drift = kartInput.drift;
+            this.assistInput.throttlePressed = kartInput.throttlePressed;
+            this.assistInput.steer = Math.max(-1, Math.min(1, kartInput.steer + Math.sign(lateral) * strength));
+            kartInput = this.assistInput;
+          }
+        }
         if (useAuto && this.items && this.phase === 'racing' && this.items.heldItem(player)) {
           this.autoItemHold += dt;
           if (this.autoItemHold > 2 && this.rand() < dt * 0.8) {
@@ -318,7 +337,7 @@ export class Race {
       this.sparks.emit(kart.sim, dt, kart === player ? 1 : 0.5);
     });
     this.sparks.update(dt);
-    if (player.lastImpact > 4) this.camera.bump(Math.min(1, player.lastImpact / 20));
+    if (player.lastImpact > 4 && this.options.screenShake !== false) this.camera.bump(Math.min(1, player.lastImpact / 20));
 
     // 점프대: 쐐기 시작점을 앞으로 지나면 발사
     if (this.jumpPadDists.length) {

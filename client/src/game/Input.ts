@@ -1,4 +1,5 @@
 import type { KartInput } from '@shared/sim/KartSim';
+import type { TouchControls } from '../ui/TouchControls';
 
 /**
  * 키보드·게임패드 입력 — 기획서 §4.
@@ -32,6 +33,8 @@ const GP_DEADZONE = 0.18;
 export class Input {
   /** 자동 가속 옵션 (접근성·모바일 기본) */
   autoAccelerate = false;
+  /** 터치 조작 (모바일). 있으면 키보드·패드와 합친다 */
+  touch: TouchControls | null = null;
 
   private readonly down = new Set<string>();
   private throttleEdge = false;
@@ -126,6 +129,20 @@ export class Input {
       const gpPause = pad.buttons[GP.START]?.pressed ?? false;
       if (gpPause && !this.gpPrev.pause) pausePressed = true;
       this.gpPrev.pause = gpPause;
+    }
+
+    // 터치
+    const t = this.touch?.state;
+    if (t) {
+      steer += t.steer;
+      if (t.brake) throttle -= 1;
+      else throttle += t.throttle;
+      if (t.drift) drift = true;
+      if (t.item) item = true;
+      if (t.itemPressed) itemPressed = true;
+      if (t.throttlePressed) throttlePressed = true;
+      if (t.pausePressed) pausePressed = true;
+      this.touch?.consumeEdges();
     }
 
     if (this.autoAccelerate && throttle === 0) throttle = 1;

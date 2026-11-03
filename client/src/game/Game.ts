@@ -21,11 +21,14 @@ import { CharacterSelectScreen } from '../ui/screens/CharacterSelectScreen';
 import { StageSelectScreen } from '../ui/screens/StageSelectScreen';
 import { StageResultScreen } from '../ui/screens/StageResultScreen';
 import { DialogScreen } from '../ui/screens/DialogScreen';
+import { SettingsScreen } from '../ui/screens/SettingsScreen';
 import type { Screen } from '../ui/screens/Screen';
+import { TouchControls, isTouchDevice } from '../ui/TouchControls';
+import { QualityController } from './QualityController';
 
 const FIXED_DT = 1 / 60;
 
-export type GameScreen = 'title' | 'menu' | 'characters' | 'stages' | 'race' | 'tutorial' | 'result';
+export type GameScreen = 'title' | 'menu' | 'characters' | 'stages' | 'race' | 'tutorial' | 'result' | 'settings';
 
 /**
  * 게임 최상위 오케스트레이터: 렌더러·루프·입력·저장을 소유하고 화면 흐름을 관리한다.
@@ -34,8 +37,8 @@ export type GameScreen = 'title' | 'menu' | 'characters' | 'stages' | 'race' | '
  * 쿼리(디버그): ?race (빠른 레이스 바로), ?stage=N, ?tutorial, &char=kong&laps=3&bots=7&difficulty=1&items=0&seed=1&autopilot&debug&quality=low|mid|high
  */
 export class Game {
-  readonly quality = getQualitySettings();
   readonly renderer: WebGLRenderer;
+  readonly qualityCtl: QualityController;
   readonly world: World;
   readonly input: Input;
   readonly save = new SaveData();
@@ -53,6 +56,8 @@ export class Game {
   private readonly loop: GameLoop;
   private readonly debug: DebugOverlay | null = null;
   private readonly hint: ControlsHint;
+  readonly touch: TouchControls | null = null;
+  readonly isTouch: boolean;
   private showcase: Showcase | null = null;
   private current: Screen | null = null;
   private busy = false;
@@ -66,14 +71,32 @@ export class Game {
     this.characterId = char && CHARACTERS.some((c) => c.id === char) ? char : this.save.state.lastCharacter;
     this.autopilot = this.params.has('autopilot');
     this.input = new Input();
+    this.isTouch = isTouchDevice();
+    // 터치 기기 첫 실행: 자동 가속을 기본으로 켠다 (기획서 §4)
+    if (this.isTouch && !this.save.state.touchInit) {
+      this.save.state.touchInit = true;
+      this.save.setSettings({ ...this.save.state.settings, autoAccelerate: true });
+    }
     this.input.autoAccelerate = this.save.state.settings.autoAccelerate;
 
-    this.renderer = createRenderer(canvas, this.quality);
-    this.world = new World(this.quality);
+    const initialQuality = getQualitySettings();
+    this.renderer = createRenderer(canvas, initialQuality);
+    this.world = new World(initialQuality);
+    this.qualityCtl = new QualityController(this.renderer, this.world, initialQuality, this.params.has('quality'));
     watchResize(this.renderer, (w, h) => this.world.resize(w, h));
     if (isDebugEnabled()) this.debug = new DebugOverlay(uiRoot);
     this.hint = new ControlsHint(uiRoot);
     this.hint.setVisible(false);
+    if (this.isTouch) {
+      document.body.classList.add('touch-mode');
+      this.touch = new TouchControls(uiRoot, { mirror: this.save.state.settings.mirrorTouch, autoAccelerate: this.save.state.settings.autoAccelerate });
+      this.touch.setVisible(false);
+      this.input.touch = this.touch;
+      const rotate = document.createElement('div');
+      rotate.className = 'rotate-hint enabled';
+      rotate.innerHTML = '<div><span class="phone"></span>가로로 돌려 주세요</div>';
+      uiRoot.appendChild(rotate);
+    }
     this.loop = new GameLoop(
       {
         update: (dt) => this.update(dt),
@@ -145,6 +168,7 @@ export class Game {
         onTutorial: () => void this.startTutorial(),
         onSolo: () => this.showCharacterSelect(() => this.showStageSelect()),
         onQuickRace: () => this.showCharacterSelect(() => void this.startQuickRace()),
+        onSettings: () => this.showSettings(),
         onReset: () => {
           this.save.reset();
           this.showMenu();
@@ -188,6 +212,10 @@ export class Game {
     return getCharacter(this.characterId);
   }
 
+  get quality() {
+    return this.qualityCtl.settings;
+  }
+
   private teardownPlay(): void {
     this.tutorial?.dispose();
     this.tutorial = null;
@@ -195,6 +223,29 @@ export class Game {
     this.race = null;
     this.stage = null;
     this.hint.setVisible(false);
+    this.touch?.setVisible(false);
+  }
+
+  private showPlayControls(): void {
+    this.hint.setVisible(true);
+    this.touch?.setVisible(true);
+  }
+
+  showSettings(): void {
+    this.clearScreen();
+    this.screen = 'settings';
+    this.current = new SettingsScreen(
+      this.uiRoot,
+      this.save.state.settings,
+      this.isTouch,
+      (settings) => {
+        this.save.setSettings(settings);
+        this.input.autoAccelerate = settings.autoAccelerate;
+        this.touch?.setMirror(settings.mirrorTouch);
+        this.touch?.setAutoAccelerate(settings.autoAccelerate);
+      },
+      () => this.showMenu(),
+    );
   }
 
   private raceOptionsFromQuery(base: Partial<RaceOptions>): RaceOptions {
@@ -211,6 +262,8 @@ export class Game {
       botCount: bots !== undefined ? Math.max(0, Math.min(RACE_KART_COUNT - 1, Math.floor(bots))) : RACE_KART_COUNT - 1,
       botDifficulty: (diff !== undefined && diff >= 1 && diff <= 5 ? Math.floor(diff) : 1) as BotDifficulty,
       items: p.get('items') !== '0',
+      steerAssist: this.save.state.settings.steerAssist,
+      screenShake: this.save.state.settings.screenShake,
       ...(laps !== undefined && laps >= 1 ? { laps: Math.floor(laps) } : {}),
       ...(seed !== undefined ? { seed } : {}),
       ...base,
@@ -259,7 +312,7 @@ export class Game {
       );
       race.setRestartHandler(() => void this.restartRace());
       this.race = race;
-      this.hint.setVisible(true);
+      this.showPlayControls();
     } finally {
       this.busy = false;
     }
@@ -295,6 +348,7 @@ export class Game {
     this.lastResult = { summary, stars, stageId: stage?.id ?? null };
     this.screen = 'result';
     this.hint.setVisible(false);
+    this.touch?.setVisible(false);
     this.clearScreen();
     this.current = new StageResultScreen(
       this.uiRoot,
@@ -320,7 +374,7 @@ export class Game {
       });
       this.tutorial = tutorial;
       await tutorial.start();
-      this.hint.setVisible(true);
+      this.showPlayControls();
     } finally {
       this.busy = false;
     }
@@ -333,6 +387,7 @@ export class Game {
     this.tutorial?.dispose();
     this.tutorial = null;
     this.hint.setVisible(false);
+    this.touch?.setVisible(false);
     this.clearScreen();
     this.screen = 'result';
     this.current = new DialogScreen(
@@ -365,14 +420,17 @@ export class Game {
   }
 
   private render(alpha: number, frameDt: number): void {
+    // 레이스 중에만 FPS 를 재서 품질을 조절 (메뉴는 가볍다)
+    if (this.race || this.tutorial) this.qualityCtl.update(frameDt);
+    const q = `quality ${this.quality.level}${this.qualityCtl.auto ? ' (auto' + (this.qualityCtl.lastFps ? ` ${this.qualityCtl.lastFps.toFixed(0)}fps` : '') + ')' : ''}${this.isTouch ? ' touch' : ''}`;
     if (this.tutorial) {
       this.tutorial.render(alpha, frameDt);
-      this.debug?.setExtra(`quality ${this.quality.level}\n${this.tutorial.debugText()}`);
+      this.debug?.setExtra(`${q}\n${this.tutorial.debugText()}`);
     } else if (this.race) {
       this.race.render(alpha, frameDt);
-      this.debug?.setExtra(`quality ${this.quality.level}\n${this.race.debugText()}`);
+      this.debug?.setExtra(`${q}\n${this.race.debugText()}`);
     } else {
-      this.debug?.setExtra(`quality ${this.quality.level}\nscreen ${this.screen}`);
+      this.debug?.setExtra(`${q}\nscreen ${this.screen}`);
     }
     this.renderer.render(this.world.scene, this.world.camera);
     this.debug?.update(frameDt, this.renderer);
@@ -399,6 +457,7 @@ export class Game {
   dispose(): void {
     this.loop.stop();
     this.input.dispose();
+    this.touch?.dispose();
     this.debug?.dispose();
     this.teardownPlay();
     this.dropShowcase();

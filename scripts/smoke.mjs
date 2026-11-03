@@ -43,14 +43,15 @@ let exitCode = 0;
 try {
   await waitForServer();
   const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
-  const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
+  const { runScenario, scenarioQuery, scenarioContext } = await import('./smoke-scenarios.mjs');
+  const context = await browser.newContext(scenarioContext(scenario));
+  const page = await context.newPage();
   const errors = [];
   page.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`));
   page.on('console', (m) => {
     if (m.type() === 'error') errors.push(`console: ${m.text()}`);
   });
 
-  const { runScenario, scenarioQuery } = await import('./smoke-scenarios.mjs');
   await page.goto(`${URL_BASE}/?debug${scenarioQuery(scenario)}`);
   await page.waitForFunction(() => Boolean(window.__mochi), null, { timeout: 15000 });
   await sleep(1500);

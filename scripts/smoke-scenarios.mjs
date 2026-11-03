@@ -19,9 +19,20 @@ export async function runScenario(name, page, helpers) {
       return botsScenario(page, helpers);
     case 'stages':
       return stagesScenario(page, helpers);
+    case 'touch':
+      return touchScenario(page, helpers);
     default:
       throw new Error(`알 수 없는 시나리오: ${name}`);
   }
+}
+
+/** 시나리오별 브라우저 컨텍스트 (모바일 에뮬레이션 등) */
+export function scenarioContext(name) {
+  if (name === 'touch') {
+    // 중급 안드로이드폰 가로 모드 비슷하게
+    return { viewport: { width: 844, height: 390 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, userAgent: 'Mozilla/5.0 (Linux; Android 13; Pixel 6) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36' };
+  }
+  return { viewport: { width: 1280, height: 720 } };
 }
 
 /** 시나리오별 추가 쿼리 (`?debug` 뒤에 붙는다) */
@@ -34,6 +45,8 @@ export function scenarioQuery(name) {
       return '&race&bots=7&difficulty=3&laps=2&autopilot&seed=7';
     case 'stages':
       return '&autopilot&bots=3&laps=1&seed=3';
+    case 'touch':
+      return '&race&bots=3&laps=1&seed=5';
     default:
       return '';
   }
@@ -114,7 +127,7 @@ async function stagesScenario(page, { sleep, outDir }) {
     if (!advanced) {
       forced.push(`T${i + 1}`);
       await page.evaluate(() => window.__mochi.tutorial.forceStep());
-      await waitFor((i2) => window.__mochi.tutorial && window.__mochi.tutorial.stepIndex > i2, 10000).catch(() => {});
+      await page.waitForFunction((i2) => window.__mochi.tutorial && window.__mochi.tutorial.stepIndex > i2, i, { timeout: 10000 }).catch(() => {});
     }
     const now = await page.evaluate(() => ({ idx: window.__mochi.tutorial?.stepIndex, step: window.__mochi.tutorial?.step?.id }));
     console.log(`[smoke] stages: tutorial T${i + 1} ${advanced ? 'cleared' : 'FORCED'} in ${((Date.now() - t0) / 1000).toFixed(0)}s → now ${now.step}`);
@@ -488,4 +501,97 @@ async function botsScenario(page, { sleep, outDir }) {
   console.log('[smoke] bots: standings rows', rows, 'ranking', fin.ranking);
   await page.screenshot({ path: `${outDir}/smoke-bots-result.png` });
   if (rows !== 8) throw new Error(`결과 순위표가 8명이 아님: ${rows}`);
+}
+
+
+// ------------------------------------------------------------------ M5
+
+async function touchScenario(page, { sleep, outDir }) {
+  await waitForRace(page);
+  const waitSim = waitSimFactory(page);
+  const shot = (name) => page.screenshot({ path: `${outDir}/smoke-touch-${name}.png` });
+  const info = await page.evaluate(() => ({
+    isTouch: window.__mochi.isTouch,
+    touchVisible: window.getComputedStyle(document.querySelector('.touch')).display !== 'none',
+    rotateHint: window.getComputedStyle(document.querySelector('.rotate-hint')).display,
+    autoAccel: window.__mochi.input.autoAccelerate,
+    quality: window.__mochi.quality.level,
+    pixelRatio: window.__mochi.renderer.getPixelRatio(),
+    hintHidden: window.getComputedStyle(document.querySelector('.controls-hint')).display === 'none',
+  }));
+  console.log('[smoke] touch: setup', info);
+  if (!info.isTouch || !info.touchVisible) throw new Error('터치 조작 UI 가 보이지 않음');
+  if (info.rotateHint !== 'none') throw new Error('가로 모드인데 회전 안내가 보임');
+  if (!info.autoAccel) throw new Error('터치 기기 첫 실행인데 자동 가속이 꺼져 있음');
+  if (!info.hintHidden) throw new Error('터치 모드에서 키보드 안내가 숨겨지지 않음');
+  if (info.pixelRatio > 1.5) throw new Error(`모바일인데 픽셀 비율 ${info.pixelRatio} > 1.5`);
+
+  // 세로로 돌리면 안내가 뜬다
+  await page.setViewportSize({ width: 390, height: 844 });
+  await sleep(300);
+  const portrait = await page.evaluate(() => window.getComputedStyle(document.querySelector('.rotate-hint')).display);
+  await shot('portrait');
+  if (portrait === 'none') throw new Error('세로 화면에서 회전 안내가 보이지 않음');
+  await page.setViewportSize({ width: 844, height: 390 });
+  await sleep(300);
+
+  // GO 후 자동 가속으로 달리고, 스틱을 오른쪽으로 끌면 오른쪽으로 돈다
+  await waitSim(() => window.__mochi.race.phase === 'racing', 15000);
+  await waitSim(() => window.__mochi.player.sim.speed > 15, 20000);
+  const before = await readSim(page);
+  const stick = await page.$('.touch-stick');
+  const box = await stick.boundingBox();
+  const cx = box.x + box.width / 2;
+  const cy = box.y + box.height / 2;
+  await page.touchscreen.tap(cx, cy); // 터치 지원 확인용 탭 (영향 없음)
+  // 포인터 이벤트로 드래그 (헤드리스 터치 드래그 대체)
+  await page.mouse.move(cx, cy);
+  await page.mouse.down();
+  await page.mouse.move(cx + box.width * 0.45, cy, { steps: 5 });
+  await sleep(500);
+  const during = await page.evaluate(() => ({ steer: window.__mochi.input.touch.state.steer, heading: window.__mochi.player.sim.heading }));
+  await shot('steer');
+  await page.mouse.up();
+  console.log('[smoke] touch: stick', { steer: during.steer.toFixed(2), headingBefore: before.heading.toFixed(2), headingDuring: during.heading.toFixed(2) });
+  if (during.steer < 0.5) throw new Error('스틱 조향값이 반영되지 않음');
+  let dh = during.heading - before.heading;
+  while (dh > Math.PI) dh -= Math.PI * 2;
+  while (dh < -Math.PI) dh += Math.PI * 2;
+  if (dh > -0.05) throw new Error('오른쪽 조향인데 heading 이 감소하지 않음');
+
+  // 드리프트 버튼: 누르고 있으면 드리프트
+  const drift = await page.$('.touch-drift');
+  const db = await drift.boundingBox();
+  await page.mouse.move(db.x + db.width / 2, db.y + db.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(cx, cy); // (스틱은 안 잡힘 — 버튼이 포인터를 캡처)
+  await sleep(200);
+  const driftHeld = await page.evaluate(() => window.__mochi.input.touch.state.drift);
+  await page.mouse.up();
+  console.log('[smoke] touch: drift button held', driftHeld);
+  if (!driftHeld) throw new Error('드리프트 버튼이 유지되지 않음');
+
+  // 일시정지 버튼
+  const pause = await page.$('.touch-pause');
+  const pb = await pause.boundingBox();
+  await page.mouse.click(pb.x + pb.width / 2, pb.y + pb.height / 2);
+  await sleep(200);
+  const paused = await page.evaluate(() => window.__mochi.race.paused);
+  console.log('[smoke] touch: pause', paused);
+  if (!paused) throw new Error('터치 일시정지가 동작하지 않음');
+  await page.mouse.click(pb.x + pb.width / 2, pb.y + pb.height / 2);
+  await sleep(200);
+
+  // 품질 자동 조절: 강제 FPS 저하 상황을 흉내 내기 어려우므로 API 로 단계 전환이 동작하는지 확인
+  const q = await page.evaluate(() => {
+    const g = window.__mochi;
+    const from = g.quality.level;
+    g.qualityCtl.apply('low');
+    const low = { level: g.quality.level, shadows: g.renderer.shadowMap.enabled, pr: g.renderer.getPixelRatio(), far: g.world.camera.far };
+    g.qualityCtl.apply(from);
+    return { from, low, auto: g.qualityCtl.auto, changes: g.qualityCtl.changes };
+  });
+  console.log('[smoke] touch: quality switch', q);
+  if (q.low.level !== 'low' || q.low.shadows || q.low.pr !== 1) throw new Error('품질 단계 전환이 적용되지 않음');
+  await shot('race');
 }
