@@ -1,0 +1,144 @@
+import type RAPIER from '@dimforge/rapier3d-compat';
+import type { CharacterDef } from '@shared/data/characters';
+import { KART_TUNING } from '@shared/data/kart';
+import { statToMultiplier } from '@shared/data/characters';
+import { KartSim, type KartInput } from '@shared/sim/KartSim';
+import type { TrackPath } from '@shared/track';
+import { KartView } from './KartView';
+import type { Physics } from './Physics';
+
+export interface Pose {
+  x: number;
+  y: number;
+  z: number;
+  heading: number;
+}
+
+/**
+ * 플레이어/봇 카트 한 대 = 주행 모델(KartSim) + 물리 바디(Rapier) + 모델(KartView) + 트랙 위치 추적.
+ */
+export class PlayerKart {
+  readonly sim: KartSim;
+  readonly view: KartView;
+  readonly body: RAPIER.RigidBody;
+  /** 가장 가까운 트랙 샘플 (힌트 탐색용) */
+  pathIndex = 0;
+  /** 중심선 기준 진행 거리 (m) */
+  progress = 0;
+  /** 낙하 후 복귀 타이머 (>0 이면 복귀 대기 중) */
+  respawnTimer = 0;
+  /** 복귀 지점 (M2에서 체크포인트가 갱신) */
+  readonly respawnPose: Pose = { x: 0, y: 0, z: 0, heading: 0 };
+  /** 마지막 스텝에서 충돌로 잃은 속도 */
+  lastImpact = 0;
+  /** 지면에 닿아 있는지 (레이캐스트) */
+  grounded = true;
+  /** 주행 통계 (별 조건·튜토리얼 판정·스모크 테스트에 사용) */
+  readonly stats = { driftBoosts: 0, instantBoosts: 0, maxDriftLevel: 0, wallHits: 0, falls: 0 };
+  /** 공중일 때 수직 속도 */
+  private vy = 0;
+
+  private readonly radius = KART_TUNING.colliderRadius;
+  private static readonly RAY_UP = 2.0;
+  private static readonly RAY_MAX = 6.0;
+  private static readonly GROUND_SNAP = 0.6;
+  private static readonly GRAVITY = 24;
+
+  constructor(
+    readonly character: CharacterDef,
+    private readonly physics: Physics,
+    private readonly path: TrackPath,
+    private readonly halfWidth: number,
+    shadows: boolean,
+    spawn: Pose,
+  ) {
+    this.sim = new KartSim(character);
+    this.view = new KartView(character, shadows);
+    const mass = KART_TUNING.baseMass * statToMultiplier(character.stats.weight) ** 3;
+    this.body = physics.createKartBody(spawn.x, spawn.y + this.radius + 0.05, spawn.z, this.radius, mass);
+    this.teleport(spawn);
+  }
+
+  teleport(pose: Pose): void {
+    this.respawnPose.x = pose.x;
+    this.respawnPose.y = pose.y;
+    this.respawnPose.z = pose.z;
+    this.respawnPose.heading = pose.heading;
+    this.sim.reset(pose.x, pose.y, pose.z, pose.heading);
+    this.body.setTranslation({ x: pose.x, y: pose.y + this.radius + 0.05, z: pose.z }, true);
+    this.body.setLinvel({ x: 0, y: 0, z: 0 }, true);
+    this.vy = 0;
+    this.grounded = true;
+    this.pathIndex = this.path.nearestIndex(pose.x, pose.z);
+    this.progress = this.path.progressAt(pose.x, pose.z, this.pathIndex);
+    this.respawnTimer = 0;
+    this.view.snap(this.sim);
+  }
+
+  /** 물리 스텝 전: 입력 → 원하는 속도를 바디에 적용 */
+  preStep(input: KartInput, dt: number): void {
+    const sim = this.sim;
+    if (this.respawnTimer > 0) {
+      this.respawnTimer -= dt;
+      this.body.setLinvel({ x: 0, y: 0, z: 0 }, true);
+      if (this.respawnTimer <= 0) this.teleport(this.respawnPose);
+      return;
+    }
+    // 트랙 위치 추적 + 이탈 판정
+    this.pathIndex = this.path.nearestIndex(sim.x, sim.z, this.pathIndex);
+    const lateral = this.path.lateralOffset(sim.x, sim.z, this.pathIndex);
+    sim.offTrack = Math.abs(lateral) > this.halfWidth;
+    this.progress = this.path.progressAt(sim.x, sim.z, this.pathIndex);
+
+    sim.step(input, dt);
+    const ev = sim.events;
+    if (ev.driftStarted) this.view.hop();
+    if (ev.driftEnded !== null && ev.driftEnded > 0) {
+      this.stats.driftBoosts++;
+      this.stats.maxDriftLevel = Math.max(this.stats.maxDriftLevel, ev.driftEnded);
+    }
+    if (ev.instantBoost) this.stats.instantBoosts++;
+
+    // 지면 레이캐스트로 높이 결정 (기획서 §5.1). 바닥에 가까우면 붙이고, 아니면 자유 낙하
+    const center = this.body.translation();
+    const rayY = center.y + PlayerKart.RAY_UP;
+    const hit = this.physics.raycastDown(center.x, rayY, center.z, PlayerKart.RAY_MAX, this.body);
+    let vy: number;
+    if (hit) {
+      const targetY = rayY - hit.distance + this.radius;
+      const gap = center.y - targetY;
+      if (gap < PlayerKart.GROUND_SNAP) {
+        this.grounded = true;
+        this.vy = 0;
+        vy = (targetY - center.y) / dt;
+      } else {
+        this.grounded = false;
+        this.vy -= PlayerKart.GRAVITY * dt;
+        vy = this.vy;
+      }
+    } else {
+      this.grounded = false;
+      this.vy -= PlayerKart.GRAVITY * dt;
+      vy = this.vy;
+    }
+    this.body.setLinvel({ x: sim.velX, y: vy, z: sim.velZ }, true);
+  }
+
+  /** 물리 스텝 후: 실제 위치·속도 반영, 낙하 판정 */
+  postStep(): void {
+    if (this.respawnTimer > 0) return;
+    const t = this.body.translation();
+    const lv = this.body.linvel();
+    this.lastImpact = this.sim.applyCollisionFeedback(t.x, t.y - this.radius, t.z, lv.x, lv.z);
+    if (this.lastImpact > 4) this.stats.wallHits++;
+    if (this.sim.y < KART_TUNING.fallY) {
+      this.stats.falls++;
+      this.respawnTimer = KART_TUNING.respawnDelay;
+    }
+  }
+
+  /** 낙하 또는 R 키: 복귀 지점으로 */
+  requestRespawn(): void {
+    if (this.respawnTimer <= 0) this.respawnTimer = 0.01;
+  }
+}

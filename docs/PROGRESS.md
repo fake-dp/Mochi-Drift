@@ -32,3 +32,31 @@
 2. `npm run dev:server` → `curl localhost:2567/health` 가 `{"ok":true,...}` 응답.
 3. `npm run build && npm test && npm run lint` 모두 통과.
 4. `npm run smoke` → `[smoke] boot ok { drawCalls: 3, ... }` 출력, `scripts/out/smoke-boot.png` 생성.
+
+---
+
+## M1 — 카트 주행 + 연습 트랙 (완료)
+
+### 한 일
+- **주행 모델 `shared/src/sim/KartSim.ts`** (Three.js 비의존, 서버·테스트 공용): 가속/브레이크/후진/관성, 속도 의존 조향, 트랙 밖 감속, 드리프트(방향 고정·조향으로 조임/풀기·슬립각), 충전 3단계(파랑→주황→보라) → 놓으면 0.6/1.0/1.5초 미니 부스트, 종료 후 0.25초 안에 가속 재입력 시 순간 부스터(+0.5초), 외부 부스트 API(`applyBoost`), 충돌 피드백. 수치는 전부 `shared/src/data/kart.ts`.
+- 캐릭터 능력치 반영: 속도·가속·핸들링 ±8%, 토도는 드리프트 충전 +25%, 무게는 바디 질량.
+- **트랙 시스템**: `shared/src/track/` — JSON 데이터 타입, 닫힌 Catmull-Rom 스플라인을 1 m 간격 호 길이 샘플로 만든 `TrackPath`(진행도·가장 가까운 샘플·좌우 거리·거리→포즈). 연습 트랙 `data/practice.json`(약 715 m, 출발 직선 + 우회전 스위퍼 + S자 + 헤어핀). 레지스트리 `TRACKS` 에 한 줄 추가하면 새 트랙.
+- **지오메트리 생성 `client/src/tracks/TrackBuilder.ts`**: 도로 리본, 번갈아 색칠한 연석(정점색), 벽(InstancedMesh), 체커 출발선, 나무·꽃 소품(InstancedMesh, 결정적 난수). 트랙 전체 8 드로우콜, 카트 포함 약 31.
+- **물리 `client/src/game/Physics.ts`** (Rapier, 충돌 전용): 벽은 트라이메시 solid, 도로·바닥은 sensor. 카트는 회전 고정 공 바디(중력 끔)이고 높이는 **지면 레이캐스트**로 붙인다(기획서 §5.1). 벽에 막히면 실제 속도를 주행 모델에 되돌려 감속. 낙하(y < −6) 시 1.5초 후 복귀, R 키로 즉시 복귀.
+- **입력 `Input.ts`**: 키보드(기획서 §4 매핑) + 게임패드(좌스틱/RT/LT/RB/A/Y/Start). 가속 키 엣지 검출(순간 부스터).
+- **카트 모델 `KartView.ts`**: 코드 생성 떡 카트 + 동글 캐릭터(큰 눈·볼터치), 바퀴 회전·앞바퀴 조향, 드리프트 시작 깡총, 코너 기울기, 부스트 불꽃, 고정 스텝↔렌더 보간.
+- **카메라 `ChaseCamera.ts`**: 뒤따라가기(진행 방향 혼합), 부스트 시 FOV 확장, 충돌 흔들림, C 키 뒤보기.
+- **드리프트 불꽃 `DriftSparks.ts`**: 단계별 색 파티클, 버퍼 재사용·품질별 상한.
+- **자동 조향 `client/src/ai/Autopilot.ts`**: 중심선 추종 + 코너 드리프트/순간 부스터. 스모크 테스트와 M3 봇의 기초. `?autopilot` 로 켠다.
+- 테스트 25개 추가(주행 모델 16, 트랙 경로 9). 스모크 시나리오 `drive`.
+- 좌표 규약 고정: heading 0 = +Z, 오른쪽 회전 = heading 감소(Three.js rotation.y 와 동일), right = (−cos h, sin h).
+
+### 확인 방법
+1. `npm run dev` → http://localhost:5173/?debug : 연습 트랙 출발선 뒤에서 시작. ↑ 가속, ←→ 조향, **Shift 누른 채 코너 진입 → 뒷바퀴에서 파랑→주황→보라 불꽃 → 놓으면 불꽃 꼬리와 함께 부스트(FOV 확장)**, 놓은 직후 ↑ 를 다시 누르면 순간 부스터로 더 길게. 디버그 창에 속도·드리프트 단계·부스트 타이머·부스트 횟수 표시.
+2. http://localhost:5173/?debug&autopilot : 자동 조향으로 코너마다 드리프트하며 도는 데모.
+3. `npm run build && npm test && npm run lint` 통과 (테스트 30개).
+4. `npm run smoke drive` → 키보드 가속 25 m/s·드리프트 시작 확인 후 자동 조향으로 한 바퀴: 드리프트 2단계 도달, 드리프트 부스트·순간 부스터 각 3회, 벽 강타 없음. 스크린샷 `scripts/out/smoke-drift.png`, `smoke-lap.png`.
+
+### 메모
+- 번들이 4.9 MB(gzip 1.8 MB)로 첫 로딩 목표(3 MB)를 넘는다. 원인은 `rapier3d-compat` 가 WASM 을 base64 로 내장하기 때문. M5(성능)에서 `@dimforge/rapier3d` + 별도 WASM 로딩으로 전환 예정.
+- 헤드리스 스모크는 소프트웨어 렌더링이라 10~30 fps 이고 시뮬레이션이 실시간보다 느리게 돈다. 실제 성능 측정은 M5 에서 브라우저로.
