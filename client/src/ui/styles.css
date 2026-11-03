@@ -51,6 +51,14 @@ body {
   pointer-events: auto;
 }
 
+/* 전체 화면을 덮는 레이어(HUD·터치)는 그 자체로는 입력을 막지 않는다 */
+#ui-root > .hud,
+#ui-root > .touch,
+#ui-root > .debug-overlay,
+#ui-root > .controls-hint {
+  pointer-events: none;
+}
+
 /* ---- 디버그 오버레이 (?debug) ---- */
 .debug-overlay {
   position: absolute;
@@ -1423,4 +1431,31 @@ body {
   font-size: 11px;
   font-weight: 400;
   opacity: 0.65;
+}
+
+/* 터치 모드 HUD 배치: 버튼·스틱과 겹치지 않게 */
+.touch-mode .hud-items {
+  left: 20px;
+  bottom: 132px;
+}
+
+.touch-mode .hud-bottomright {
+  right: 226px;
+  bottom: 18px;
+}
+
+.touch-mode .hud-rank {
+  top: 10px;
+  left: 14px;
+}
+
+.touch-mode .hud-topright {
+  top: 10px;
+  right: 14px;
+}
+
+.touch-item {
+  width: 84px;
+  font-size: 14px;
+  white-space: nowrap;
 }

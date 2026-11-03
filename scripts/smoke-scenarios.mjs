@@ -315,7 +315,7 @@ async function raceScenario(page, { sleep, outDir }) {
   await page.screenshot({ path: `${outDir}/smoke-countdown.png` });
 
   // 2) 출발 부스터: 새 레이스를 시작해 "1" 이 끝나기 직전에 가속을 누르기 시작 (프레임 단위 폴링)
-  await page.evaluate(() => window.__mochi.startRace());
+  await page.evaluate(() => window.__mochi.startQuickRace());
   await waitSim(() => window.__mochi.race?.phase === 'countdown' && window.__mochi.race.countdown.number === null, 8000);
   await page.waitForFunction(
     () => window.__mochi.race.countdown.number === 1 && window.__mochi.race.countdown.numberProgress > 0.72,
@@ -538,7 +538,7 @@ async function touchScenario(page, { sleep, outDir }) {
   // GO 후 자동 가속으로 달리고, 스틱을 오른쪽으로 끌면 오른쪽으로 돈다
   await waitSim(() => window.__mochi.race.phase === 'racing', 15000);
   await waitSim(() => window.__mochi.player.sim.speed > 15, 20000);
-  const before = await readSim(page);
+  const before = await page.evaluate(() => ({ heading: window.__mochi.player.sim.heading }));
   const stick = await page.$('.touch-stick');
   const box = await stick.boundingBox();
   const cx = box.x + box.width / 2;
