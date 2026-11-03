@@ -1,18 +1,14 @@
 import { Color, Group, Mesh, MeshToonMaterial, SphereGeometry } from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { ITEMS, ITEM_RULES, ITEM_SLOTS, courageBoostDuration, rollItem, type ItemId } from '@shared/data/items';
+import { ITEM_RULES, type ItemId } from '@shared/data/items';
+import { ItemWorld, type ItemActor, type ItemWorldEvent, type ProjectileSpawn, type ProjectileState, type BoxPos, type Inventory } from '@shared/sim/ItemWorld';
 import type { TrackPath } from '@shared/track';
 import type { PlayerKart } from '../game/PlayerKart';
-import type { ItemBoxes } from './ItemBoxes';
+import { ItemBoxes } from './ItemBoxes';
 
-export interface Inventory {
-  slots: Array<ItemId | null>;
-  /** 룰렛 남은 시간 (>0 이면 돌아가는 중) */
-  rouletteTimer: number;
-  /** 룰렛이 끝나면 들어갈 아이템 */
-  pending: ItemId | null;
-}
+export type { Inventory } from '@shared/sim/ItemWorld';
 
+/** Race·Tutorial 이 쓰는 이벤트 (카트 객체 참조로 변환) */
 export interface ItemEvent {
   type: 'pickup' | 'use' | 'hit' | 'shield-pop' | 'eat' | 'target-hit' | 'projectile-gone';
   kart: PlayerKart;
@@ -21,306 +17,259 @@ export interface ItemEvent {
   targetId?: number;
 }
 
-/** 튜토리얼 표적 (울음 폭탄으로 맞히는 더미) */
-interface Target {
-  id: number;
-  x: number;
-  y: number;
-  z: number;
-  radius: number;
-  mesh: Mesh;
-}
-
-interface Projectile {
-  kind: 'bomb' | 'lure';
-  mesh: Mesh;
-  owner: PlayerKart;
-  x: number;
-  y: number;
-  z: number;
-  vx: number;
-  vy: number;
-  vz: number;
-  life: number;
-  age: number;
-  active: boolean;
-}
-
-const POOL_SIZE = 10;
-
 /**
- * 아이템 시스템 (1인 모드: 클라이언트가 판정. M6 멀티에서는 서버가 같은 규칙으로 판정).
- * - 상자 획득 → 룰렛 → 슬롯(최대 2)
- * - 사용: 울음 폭탄(투사체), 간식 미끼(설치물), 비눗방울 보호막, 용기 부스터
- * - 적중 판정은 거리 기반. 벽 밖으로 나간 투사체는 사라진다.
+ * 아이템 시스템 (클라이언트): 판정은 shared `ItemWorld`, 여기서는 렌더링 + KartSim 효과 적용.
+ * - authoritative=true (1인 모드): 상자 획득·사용·적중을 여기서 결정한다.
+ * - authoritative=false (멀티): 서버 이벤트를 미러링한다 (`applyRemote`).
  */
 export class ItemSystem {
   readonly group = new Group();
   readonly boxes: ItemBoxes;
+  readonly world: ItemWorld;
   readonly events: ItemEvent[] = [];
-  private readonly inventories = new Map<PlayerKart, Inventory>();
-  private readonly projectiles: Projectile[] = [];
+  private readonly karts = new Map<string, PlayerKart>();
+  private readonly actors = new Map<string, ItemActor>();
+  private readonly projectileMeshes = new Map<number, Mesh>();
+  private readonly meshPool: Mesh[] = [];
+  private readonly targetMeshes = new Map<number, Mesh>();
   private readonly bombGeom;
   private readonly lureGeom;
   private readonly bombMat = new MeshToonMaterial({ color: new Color('#7fd4ff') });
   private readonly lureMat = new MeshToonMaterial({ color: new Color('#fff7f0') });
-  private readonly targets: Target[] = [];
-  private nextTargetId = 1;
   private readonly targetGeom = new SphereGeometry(1.1, 14, 10);
   private readonly targetMat = new MeshToonMaterial({ color: new Color('#ffd166') });
 
   constructor(
-    private readonly path: TrackPath,
-    private readonly halfWidth: number,
-    boxes: ItemBoxes,
-    private readonly rand: () => number = Math.random,
+    path: TrackPath,
+    halfWidth: number,
+    boxPositions: BoxPos[],
+    shadows: boolean,
+    readonly authoritative: boolean,
+    rand: () => number = Math.random,
   ) {
-    this.boxes = boxes;
-    this.group.add(boxes.mesh);
-    // 울음 폭탄: 물방울 모양 (구 + 꼭지)
+    this.world = new ItemWorld(path, halfWidth, boxPositions, rand);
+    this.boxes = new ItemBoxes(boxPositions, shadows);
+    this.group.add(this.boxes.mesh);
     const drop = new SphereGeometry(0.45, 12, 10);
     const tip = new SphereGeometry(0.22, 8, 6);
     tip.translate(0, 0.45, 0);
     this.bombGeom = mergeGeometries([drop, tip], false);
-    // 간식 미끼: 납작한 떡
     this.lureGeom = new SphereGeometry(0.5, 12, 8);
     this.lureGeom.scale(1.2, 0.7, 1.2);
   }
 
   register(kart: PlayerKart): void {
-    this.inventories.set(kart, { slots: Array.from({ length: ITEM_SLOTS }, () => null), rouletteTimer: 0, pending: null });
+    this.karts.set(kart.netId, kart);
+    this.world.register(kart.netId);
+    this.actors.set(kart.netId, {
+      id: kart.netId,
+      x: 0,
+      y: 0,
+      z: 0,
+      heading: 0,
+      speed: 0,
+      shielded: false,
+      invulnerable: false,
+      inactive: false,
+      luck: kart.character.stats.luck,
+      pathIndex: 0,
+    });
   }
 
   inventory(kart: PlayerKart): Inventory {
-    const inv = this.inventories.get(kart);
-    if (!inv) throw new Error('등록되지 않은 카트');
-    return inv;
+    return this.world.inventory(kart.netId);
   }
 
-  /** 지금 쓸 수 있는 아이템 (첫 슬롯) */
   heldItem(kart: PlayerKart): ItemId | null {
-    const inv = this.inventories.get(kart);
-    return inv ? (inv.slots[0] ?? null) : null;
+    return this.world.heldItem(kart.netId);
   }
 
-  /** 상자 획득 시도 (스텝마다 호출). 빈 슬롯이 있고 룰렛 중이 아닐 때만 */
-  tryPickup(kart: PlayerKart, rank: number, total: number): void {
-    const inv = this.inventory(kart);
-    if (inv.rouletteTimer > 0) return;
-    if (!inv.slots.includes(null)) return;
-    const i = this.boxes.tryPickup(kart, kart.sim.x, kart.sim.z, kart.isPlayer);
-    if (i < 0) return;
-    inv.pending = rollItem(rank, total, kart.character.stats.luck, this.rand);
-    inv.rouletteTimer = ITEM_RULES.rouletteSec;
-    this.events.push({ type: 'pickup', kart });
-  }
-
-  /** 아이템을 직접 지급 (튜토리얼·디버그). 빈 슬롯이 없으면 false */
   grant(kart: PlayerKart, item: ItemId): boolean {
-    const inv = this.inventory(kart);
-    const empty = inv.slots.indexOf(null);
-    if (empty < 0) return false;
-    inv.slots[empty] = item;
-    return true;
+    return this.world.grant(kart.netId, item);
   }
 
-  /** 표적 추가 (울음 폭탄이 맞히면 target-hit 이벤트). @returns 표적 id */
+  private actorOf(kart: PlayerKart): ItemActor {
+    const a = this.actors.get(kart.netId)!;
+    a.x = kart.sim.x;
+    a.y = kart.sim.y;
+    a.z = kart.sim.z;
+    a.heading = kart.sim.heading;
+    a.speed = kart.sim.speed;
+    a.shielded = kart.sim.shielded;
+    a.invulnerable = kart.sim.invulnerable;
+    a.inactive = kart.respawnTimer > 0;
+    a.pathIndex = kart.pathIndex;
+    return a;
+  }
+
+  /** 상자 획득 시도 (1인 모드) */
+  tryPickup(kart: PlayerKart, rank: number, total: number): void {
+    if (!this.authoritative) return;
+    this.world.tryPickup(this.actorOf(kart), rank, total);
+  }
+
+  /** 첫 슬롯 아이템 사용 (1인 모드). 멀티에서는 서버에 요청해야 하므로 false */
+  use(kart: PlayerKart, rank: number, total: number): boolean {
+    if (!this.authoritative) return false;
+    return this.world.use(this.actorOf(kart), rank, total) !== null;
+  }
+
   addTarget(x: number, y: number, z: number, radius = 1.8): number {
+    const id = this.world.addTarget(x, z, radius);
     const mesh = new Mesh(this.targetGeom, this.targetMat);
     mesh.position.set(x, y + 1.1, z);
     mesh.castShadow = true;
     this.group.add(mesh);
-    const id = this.nextTargetId++;
-    this.targets.push({ id, x, y, z, radius, mesh });
+    this.targetMeshes.set(id, mesh);
     return id;
   }
 
   removeTarget(id: number): void {
-    const i = this.targets.findIndex((t) => t.id === id);
-    if (i < 0) return;
-    this.group.remove(this.targets[i]!.mesh);
-    this.targets.splice(i, 1);
+    this.world.removeTarget(id);
+    const mesh = this.targetMeshes.get(id);
+    if (mesh) {
+      this.group.remove(mesh);
+      this.targetMeshes.delete(id);
+    }
   }
 
-  /** 활성 투사체가 있는지 (튜토리얼: 빗나감 판정) */
   get activeProjectiles(): number {
-    return this.projectiles.filter((p) => p.active).length;
+    return this.world.activeProjectiles;
   }
 
-  /** 첫 슬롯 아이템 사용 */
-  use(kart: PlayerKart, rank: number, total: number): boolean {
-    const inv = this.inventory(kart);
-    const item = inv.slots[0];
-    if (!item) return false;
-    inv.slots.shift();
-    inv.slots.push(null);
-    const sim = kart.sim;
-    switch (item) {
-      case 'cry-bomb': {
-        const fx = Math.sin(sim.heading);
-        const fz = Math.cos(sim.heading);
-        const speed = Math.max(0, sim.speed) + ITEM_RULES.bombThrowSpeed;
-        this.spawn('bomb', kart, sim.x + fx * 2.2, sim.y + 1.0, sim.z + fz * 2.2, fx * speed, 5, fz * speed, ITEM_RULES.bombLifeSec);
+  /** 멀티: 서버 이벤트 미러링 */
+  applyRemote(ev: ItemWorldEvent): void {
+    switch (ev.type) {
+      case 'use':
+        if (ev.spawn) this.world.spawnFrom(ev.spawn);
         break;
-      }
-      case 'snack-lure': {
-        const fx = Math.sin(sim.heading);
-        const fz = Math.cos(sim.heading);
-        this.spawn('lure', kart, sim.x - fx * 2.6, sim.y + 0.4, sim.z - fz * 2.6, 0, 0, 0, ITEM_RULES.lureLifeSec);
-        break;
-      }
-      case 'bubble-shield':
-        sim.activateShield(ITEMS['bubble-shield'].duration);
-        break;
-      case 'courage-boost':
-        sim.applyBoost(courageBoostDuration(rank, total));
+      case 'projectile-gone':
+        this.world.removeProjectile(ev.pid);
         break;
       default:
         break;
     }
-    this.events.push({ type: 'use', kart, item });
-    return true;
+    this.handleEvent(ev);
   }
 
-  private spawn(kind: 'bomb' | 'lure', owner: PlayerKart, x: number, y: number, z: number, vx: number, vy: number, vz: number, life: number): void {
-    let p = this.projectiles.find((q) => !q.active);
-    if (!p) {
-      if (this.projectiles.length >= POOL_SIZE * 2) {
-        p = this.projectiles.reduce((a, b) => (a.age > b.age ? a : b)); // 가장 오래된 것 재사용
-      } else {
-        const mesh = new Mesh(this.bombGeom, this.bombMat);
-        mesh.castShadow = true;
-        this.group.add(mesh);
-        p = { kind, mesh, owner, x, y, z, vx, vy, vz, life, age: 0, active: false };
-        this.projectiles.push(p);
-      }
-    }
-    p.kind = kind;
-    p.mesh.geometry = kind === 'bomb' ? this.bombGeom : this.lureGeom;
-    p.mesh.material = kind === 'bomb' ? this.bombMat : this.lureMat;
-    p.owner = owner;
-    p.x = x;
-    p.y = y;
-    p.z = z;
-    p.vx = vx;
-    p.vy = vy;
-    p.vz = vz;
-    p.life = life;
-    p.age = 0;
-    p.active = true;
-    p.mesh.visible = true;
-    p.mesh.position.set(x, y, z);
+  /** 슬롯을 서버 상태에 맞춘다 (멀티, 자기 카트) */
+  setSlots(kart: PlayerKart, slots: Array<ItemId | null>, rouletteTimer: number): void {
+    this.world.setSlots(kart.netId, slots, rouletteTimer);
   }
 
   update(dt: number, karts: readonly PlayerKart[]): void {
     this.boxes.update(dt);
-
-    // 룰렛
-    for (const [, inv] of this.inventories) {
-      if (inv.rouletteTimer > 0) {
-        inv.rouletteTimer = Math.max(0, inv.rouletteTimer - dt);
-        if (inv.rouletteTimer <= 0 && inv.pending) {
-          const empty = inv.slots.indexOf(null);
-          if (empty >= 0) inv.slots[empty] = inv.pending;
-          inv.pending = null;
-        }
-      }
-    }
-
-    // 투사체·설치물
-    for (const p of this.projectiles) {
-      if (!p.active) continue;
-      p.age += dt;
-      p.life -= dt;
-      if (p.kind === 'bomb') {
-        p.vy -= 9 * dt;
-        p.x += p.vx * dt;
-        p.y += p.vy * dt;
-        p.z += p.vz * dt;
-        if (p.y < 0.45) {
-          p.y = 0.45;
-          p.vy = Math.abs(p.vy) * 0.35; // 통통 튀며 굴러간다
-          p.vx *= 0.85;
-          p.vz *= 0.85;
-        }
-        // 벽 밖이면 소멸
-        const idx = this.path.nearestIndex(p.x, p.z, p.owner.pathIndex, 60);
-        if (Math.abs(this.path.lateralOffset(p.x, p.z, idx)) > this.halfWidth + 0.3) p.life = 0;
-      }
-      p.mesh.position.set(p.x, p.y, p.z);
-      if (p.kind === 'bomb') p.mesh.rotation.z += dt * 6;
-      else p.mesh.rotation.y += dt * 1.5;
-
-      // 표적 적중 (폭탄만)
-      if (p.kind === 'bomb' && p.life > 0) {
-        for (const t of this.targets) {
-          const dx = t.x - p.x;
-          const dz = t.z - p.z;
-          if (dx * dx + dz * dz <= (t.radius + 0.4) ** 2) {
-            this.events.push({ type: 'target-hit', kart: p.owner, targetId: t.id });
-            t.mesh.position.y = t.y + 1.1 + 0.6; // 맞으면 살짝 튀어오르는 연출
-            p.life = 0;
-            break;
-          }
-        }
-      }
-
-      // 적중
-      const radius = p.kind === 'bomb' ? ITEM_RULES.bombHitRadius : ITEM_RULES.lureHitRadius;
-      for (const kart of karts) {
-        if (kart === p.owner && p.age < (p.kind === 'bomb' ? 0.4 : 1.5)) continue;
-        if (kart.respawnTimer > 0) continue;
-        const dx = kart.sim.x - p.x;
-        const dz = kart.sim.z - p.z;
-        if (dx * dx + dz * dz > radius * radius) continue;
-        const kind = p.kind === 'bomb' ? 'cry' : 'eat';
-        const duration = p.kind === 'bomb' ? ITEMS['cry-bomb'].duration : ITEMS['snack-lure'].duration;
-        const wasShielded = kart.sim.shielded;
-        const applied = kart.sim.applyHit(kind, duration);
-        if (applied) {
-          this.events.push({ type: kind === 'cry' ? 'hit' : 'eat', kart, by: p.owner, item: p.kind === 'bomb' ? 'cry-bomb' : 'snack-lure' });
-          p.life = 0;
-        } else if (wasShielded && !kart.sim.shielded) {
-          this.popShield(kart, karts);
-          p.life = 0;
-        }
-        // 무적이면 투사체는 그냥 통과한다
-        break;
-      }
-      if (p.life <= 0) {
-        p.active = false;
-        p.mesh.visible = false;
-        this.events.push({ type: 'projectile-gone', kart: p.owner, item: p.kind === 'bomb' ? 'cry-bomb' : 'snack-lure' });
-      }
-    }
-
+    const actors = karts.map((k) => this.actorOf(k));
+    this.world.update(dt, actors, this.authoritative);
+    if (this.authoritative) for (const ev of this.world.drainEvents()) this.handleEvent(ev);
+    else this.world.drainEvents();
+    this.syncProjectileMeshes(dt);
     // 표적 튀어오름 복귀
-    for (const t of this.targets) {
-      const rest = t.y + 1.1;
-      if (t.mesh.position.y > rest) t.mesh.position.y = Math.max(rest, t.mesh.position.y - dt * 2);
-      t.mesh.rotation.y += dt;
+    for (const mesh of this.targetMeshes.values()) {
+      mesh.rotation.y += dt;
+      if (mesh.userData.rest !== undefined && mesh.position.y > mesh.userData.rest) mesh.position.y = Math.max(mesh.userData.rest, mesh.position.y - dt * 2);
     }
   }
 
-  /** 보호막 터짐: 주변 카트를 살짝 밀친다 */
-  popShield(kart: PlayerKart, karts: readonly PlayerKart[]): void {
-    this.events.push({ type: 'shield-pop', kart });
-    const r = ITEM_RULES.shieldPopRadius;
-    for (const other of karts) {
-      if (other === kart) continue;
-      const dx = other.sim.x - kart.sim.x;
-      const dz = other.sim.z - kart.sim.z;
-      const d = Math.hypot(dx, dz);
-      if (d > r || d < 1e-3) continue;
-      const k = (1 - d / r) * ITEM_RULES.shieldPopPush;
-      other.sim.push((dx / d) * k, (dz / d) * k);
+  /** 이벤트 → KartSim 효과 적용 + Race 용 이벤트 변환 */
+  private handleEvent(ev: ItemWorldEvent): void {
+    switch (ev.type) {
+      case 'pickup': {
+        const kart = this.karts.get(ev.id);
+        if (!kart) return;
+        if (kart.isPlayer) this.boxes.hide(ev.box);
+        this.events.push({ type: 'pickup', kart });
+        return;
+      }
+      case 'roulette-done':
+        return;
+      case 'use': {
+        const kart = this.karts.get(ev.id);
+        if (!kart) return;
+        if (ev.shieldDuration) kart.sim.activateShield(ev.shieldDuration);
+        if (ev.boostDuration) kart.sim.applyBoost(ev.boostDuration);
+        this.events.push({ type: 'use', kart, item: ev.item });
+        return;
+      }
+      case 'hit': {
+        const kart = this.karts.get(ev.id);
+        if (!kart) return;
+        kart.sim.applyHit(ev.kind, ev.duration);
+        const by = this.karts.get(ev.by);
+        this.events.push({ type: ev.kind === 'cry' ? 'hit' : 'eat', kart, item: ev.item, ...(by ? { by } : {}) });
+        return;
+      }
+      case 'shield-pop': {
+        const kart = this.karts.get(ev.id);
+        if (!kart) return;
+        kart.sim.shieldTimer = 0;
+        kart.sim.invulnTimer = ITEM_RULES.invulnAfterHitSec;
+        for (const p of ev.pushes) this.karts.get(p.id)?.sim.push(p.vx, p.vz);
+        this.events.push({ type: 'shield-pop', kart });
+        return;
+      }
+      case 'target-hit': {
+        const kart = this.karts.get(ev.id);
+        const mesh = this.targetMeshes.get(ev.targetId);
+        if (mesh) {
+          mesh.userData.rest = mesh.position.y;
+          mesh.position.y += 0.6;
+        }
+        if (kart) this.events.push({ type: 'target-hit', kart, targetId: ev.targetId });
+        return;
+      }
+      case 'projectile-gone': {
+        const kart = this.karts.get(ev.ownerId);
+        if (kart) this.events.push({ type: 'projectile-gone', kart, item: ev.item });
+        return;
+      }
+      default:
+        return;
     }
   }
 
-  /** 이벤트를 꺼내고 비운다 */
+  private syncProjectileMeshes(dt: number): void {
+    const live = new Set<number>();
+    for (const p of this.world.projectiles) {
+      if (!p.active) continue;
+      live.add(p.pid);
+      let mesh = this.projectileMeshes.get(p.pid);
+      if (!mesh) {
+        mesh = this.meshPool.pop() ?? this.makeMesh();
+        mesh.geometry = p.kind === 'bomb' ? this.bombGeom : this.lureGeom;
+        mesh.material = p.kind === 'bomb' ? this.bombMat : this.lureMat;
+        mesh.visible = true;
+        this.projectileMeshes.set(p.pid, mesh);
+      }
+      mesh.position.set(p.x, p.y, p.z);
+      if (p.kind === 'bomb') mesh.rotation.z += dt * 6;
+      else mesh.rotation.y += dt * 1.5;
+    }
+    for (const [pid, mesh] of this.projectileMeshes) {
+      if (live.has(pid)) continue;
+      mesh.visible = false;
+      this.projectileMeshes.delete(pid);
+      this.meshPool.push(mesh);
+    }
+  }
+
+  private makeMesh(): Mesh {
+    const mesh = new Mesh(this.bombGeom, this.bombMat);
+    mesh.castShadow = true;
+    this.group.add(mesh);
+    return mesh;
+  }
+
+  /** 서버/디버그용 투사체 목록 */
+  get projectiles(): readonly ProjectileState[] {
+    return this.world.projectiles;
+  }
+
   drainEvents(): ItemEvent[] {
     const out = this.events.slice();
     this.events.length = 0;
     return out;
   }
 }
+
+export type { ProjectileSpawn };

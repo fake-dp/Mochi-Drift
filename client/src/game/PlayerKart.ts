@@ -48,6 +48,8 @@ export class PlayerKart {
   private launchVy = 0;
   /** 플레이어인지 (봇이면 false) */
   isPlayer = false;
+  /** 아이템·네트워크용 식별자 (멀티에서는 서버 세션 id) */
+  netId: string;
   /** 표시 이름 */
   name: string;
   /** 거의 멈춘 채로 보낸 시간 (봇 막힘 감지) */
@@ -55,6 +57,7 @@ export class PlayerKart {
   /** 공중일 때 수직 속도 */
   private vy = 0;
 
+  private static nextId = 1;
   private readonly radius = KART_TUNING.colliderRadius;
   private static readonly RAY_UP = 2.0;
   private static readonly RAY_MAX = 6.0;
@@ -72,6 +75,7 @@ export class PlayerKart {
     this.sim = new KartSim(character);
     this.view = new KartView(character, shadows);
     this.name = character.name;
+    this.netId = `k${PlayerKart.nextId++}`;
     const mass = KART_TUNING.baseMass * statToMultiplier(character.stats.weight) ** 3;
     this.body = physics.createKartBody(spawn.x, spawn.y + this.radius + 0.05, spawn.z, this.radius, mass);
     this.teleport(spawn);

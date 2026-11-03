@@ -8,8 +8,8 @@ import { Countdown, LapTracker, computeRanking, type RankEntry } from '@shared/r
 import { TrackPath, type TrackData } from '@shared/track';
 import { Autopilot } from '../ai/Autopilot';
 import { BotDriver } from '../ai/BotDriver';
-import { ItemBoxes } from '../items/ItemBoxes';
 import { ItemSystem, type ItemEvent } from '../items/ItemSystem';
+import { itemBoxPositions } from '@shared/sim/ItemWorld';
 import { JUMP_RAMP_LENGTH } from '../tracks/TrackBuilder';
 import { buildTrack } from '../tracks/TrackBuilder';
 import { Hud } from '../ui/Hud';
@@ -160,7 +160,7 @@ export class Race {
 
     // 아이템
     if (options.items && data.itemRows.length > 0) {
-      this.items = new ItemSystem(this.path, data.width / 2, new ItemBoxes(data, this.path, quality.shadows), this.rand);
+      this.items = new ItemSystem(this.path, data.width / 2, itemBoxPositions(data, this.path), quality.shadows, true, this.rand);
       world.scene.add(this.items.group);
     } else {
       this.items = null;
