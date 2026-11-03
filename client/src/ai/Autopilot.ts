@@ -4,40 +4,65 @@ import { wrapAngle } from '@shared/sim/KartSim';
 import type { TrackPath } from '@shared/track';
 
 /**
- * 트랙 중심선을 따라가는 자동 조향. 스모크 테스트와 M3 봇 AI의 기초.
- * - 앞쪽 lookAhead 지점을 향한 heading 오차로 원하는 회전 각속도를 구하고,
+ * 트랙 중심선을 따라가는 자동 조향. 스모크 테스트·완주 후 주행·봇(M3)의 기초.
+ * - 앞쪽 lookAhead 지점(+ 차선 오프셋)을 향한 heading 오차로 원하는 회전 각속도를 구하고,
  *   드리프트 중이면 드리프트 회전 공식의 역산으로 조향값을 정한다.
+ * - 봇 난이도는 laneNoise(라인 흔들림)·driftUse(드리프트 사용률)로 반영한다.
  */
 export interface AutopilotOptions {
-  /** 코너에서 드리프트를 사용할지 */
-  useDrift: boolean;
+  /** 코너에서 드리프트를 사용할 확률 0~1 */
+  driftUse: number;
   /** 드리프트 종료 직후 가속 재입력(순간 부스터) 시도 */
   instantBoost: boolean;
   /** 회전 각속도 이득 (오차 rad → rad/s) */
   gain: number;
+  /** 중심선에서의 기본 차선 오프셋 (m, 왼쪽 +) */
+  laneOffset: number;
+  /** 라인 흔들림 진폭 (m) */
+  laneNoise: number;
 }
 
-export const DEFAULT_AUTOPILOT: AutopilotOptions = { useDrift: true, instantBoost: true, gain: 3 };
+export const DEFAULT_AUTOPILOT: AutopilotOptions = { driftUse: 1, instantBoost: true, gain: 3, laneOffset: 0, laneNoise: 0 };
 
 const pose = { x: 0, y: 0, z: 0, heading: 0 };
 
 export class Autopilot {
+  readonly opts: AutopilotOptions;
+  /** 회피 등으로 외부에서 잠시 더하는 오프셋 (m) */
+  extraOffset = 0;
   private readonly out: KartInput = { throttle: 1, steer: 0, drift: false, throttlePressed: false };
   private wantInstant = false;
   private driftHold = 0;
+  private cornerDecided = false;
+  private cornerUseDrift = true;
+  private time = Math.random() * 100;
+  private readonly noisePhase = Math.random() * Math.PI * 2;
+  private readonly rand: () => number;
 
   constructor(
     private readonly path: TrackPath,
-    private readonly opts: AutopilotOptions = DEFAULT_AUTOPILOT,
-  ) {}
+    opts: Partial<AutopilotOptions> = {},
+    rand: () => number = Math.random,
+  ) {
+    this.opts = { ...DEFAULT_AUTOPILOT, ...opts };
+    this.rand = rand;
+  }
 
   compute(sim: KartSim, progress: number, dt: number): KartInput {
     const o = this.out;
     const T = KART_TUNING;
+    this.time += dt;
     const speed = Math.max(0, sim.speed);
     const lookAhead = Math.min(26, 9 + speed * 0.55);
     this.path.poseAt(progress + lookAhead, pose);
-    const desired = Math.atan2(pose.x - sim.x, pose.z - sim.z);
+    // 차선 오프셋: 기본 + 느린 흔들림 + 회피
+    const noise = this.opts.laneNoise * Math.sin(this.time * 0.6 + this.noisePhase) * 0.5 + this.opts.laneNoise * Math.sin(this.time * 1.7 + this.noisePhase * 2) * 0.5;
+    const offset = this.opts.laneOffset + noise + this.extraOffset;
+    const nx = Math.cos(pose.heading); // 좌측 법선
+    const nz = -Math.sin(pose.heading);
+    const tx = pose.x + nx * offset;
+    const tz = pose.z + nz * offset;
+    const desired = Math.atan2(tx - sim.x, tz - sim.z);
     const err = wrapAngle(desired - sim.heading);
     // 오른쪽 회전 = heading 감소 → 원하는 회전(오른쪽 +) = -err
     const desiredTurn = -err * this.opts.gain;
@@ -70,8 +95,14 @@ export class Autopilot {
     } else {
       o.steer = clamp(desiredTurn / (T.steerRate * 0.8), -1, 1);
       this.driftHold = 0;
-      // 큰 코너에서 드리프트 시작: 원하는 회전이 크고 속도가 충분할 때
-      o.drift = this.opts.useDrift && Math.abs(desiredTurn) > 1.1 && speed > T.driftMinSpeed + 2;
+      // 큰 코너에서 드리프트 시작: 원하는 회전이 크고 속도가 충분할 때. 코너마다 사용 여부를 확률로 정한다.
+      const bigCorner = Math.abs(desiredTurn) > 1.1;
+      if (!bigCorner) this.cornerDecided = false;
+      else if (!this.cornerDecided) {
+        this.cornerDecided = true;
+        this.cornerUseDrift = this.rand() < this.opts.driftUse;
+      }
+      o.drift = bigCorner && this.cornerUseDrift && speed > T.driftMinSpeed + 2;
       if (o.drift && Math.abs(o.steer) < T.driftMinSteer) o.steer = Math.sign(desiredTurn) * T.driftMinSteer;
     }
     return o;

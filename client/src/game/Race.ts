@@ -1,14 +1,19 @@
 import { Color, Fog, Vector3 } from 'three';
-import type { CharacterDef } from '@shared/data/characters';
+import { CHARACTERS, type CharacterDef } from '@shared/data/characters';
 import { KART_TUNING } from '@shared/data/kart';
 import { RACE_RULES } from '@shared/data/race';
+import { type BotDifficulty, RACE_KART_COUNT } from '@shared/data/bots';
+import { ITEMS } from '@shared/data/items';
 import { Countdown, LapTracker, computeRanking, type RankEntry } from '@shared/race';
 import { TrackPath, type TrackData } from '@shared/track';
 import { Autopilot } from '../ai/Autopilot';
+import { BotDriver } from '../ai/BotDriver';
+import { ItemBoxes } from '../items/ItemBoxes';
+import { ItemSystem } from '../items/ItemSystem';
 import { buildTrack } from '../tracks/TrackBuilder';
 import { Hud } from '../ui/Hud';
 import { PauseScreen } from '../ui/PauseScreen';
-import { ResultScreen } from '../ui/ResultScreen';
+import { ResultScreen, type StandingRow } from '../ui/ResultScreen';
 import { formatTime } from '../ui/format';
 import { ChaseCamera } from './ChaseCamera';
 import { DriftSparks } from './DriftSparks';
@@ -26,20 +31,42 @@ export interface RaceOptions {
   laps?: number;
   /** 플레이어를 자동 조향으로 (데모·스모크) */
   autopilot: boolean;
+  /** 봇 수 (0~7). 기본 7 */
+  botCount: number;
+  /** 봇 난이도 1~5 */
+  botDifficulty: BotDifficulty;
+  /** 아이템 사용 여부 (스피드전이면 false) */
+  items: boolean;
+  /** 난수 시드 (재현용). 없으면 Math.random */
+  seed?: number;
+}
+
+/** 결정적 난수 (시드가 있을 때) */
+function mulberry32(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
 }
 
 /**
- * 레이스 한 판: 카운트다운 → 주행(랩·체크포인트·순위) → 완주 → 결과 화면.
- * 지금은 플레이어 1대. 봇(M3)·네트워크 플레이어(M6)는 karts 배열에 추가되는 구조.
+ * 레이스 한 판: 카운트다운 → 주행(랩·체크포인트·순위·아이템) → 완주 → 결과 화면.
+ * 플레이어 1대 + 봇 최대 7대. M6 네트워크 플레이어도 karts 배열에 추가되는 구조.
  */
 export class Race {
   readonly path: TrackPath;
   readonly physics: Physics;
   readonly karts: PlayerKart[] = [];
   readonly trackers: LapTracker[] = [];
+  readonly bots: BotDriver[] = [];
   readonly player: PlayerKart;
   readonly countdown = new Countdown();
   readonly hud: Hud;
+  readonly items: ItemSystem | null;
   readonly totalLaps: number;
   phase: RacePhase = 'countdown';
   paused = false;
@@ -48,6 +75,12 @@ export class Race {
   rank = 1;
   /** 완주 후 레이스 시간 (결과 화면용) */
   finishTime = 0;
+  /** GO 이후 경과 시간 (일시정지 중엔 멈춤) */
+  raceTime = 0;
+  /** 현재 순위 순서의 카트 인덱스 */
+  ranking: number[] = [];
+  /** 레이스 전체 아이템 집계 (디버그·스모크) */
+  readonly itemStats = { pickups: 0, uses: 0, hits: 0, eats: 0, shieldPops: 0 };
 
   private readonly trackGroup;
   private readonly camera: ChaseCamera;
@@ -56,12 +89,16 @@ export class Race {
   private readonly visualPos = new Vector3();
   private readonly rankEntries: RankEntry[] = [];
   private readonly tmpPose: Pose = { x: 0, y: 0, z: 0, heading: 0 };
+  private readonly rand: () => number;
   private result: ResultScreen | null = null;
   private pauseScreen: PauseScreen | null = null;
   private resultTimer = 0;
   private lookBack = false;
   private lastSteer = 0;
+  private autoItemHold = 0;
   private onRestart: (() => void) | null = null;
+  /** 완주 순서 (카트 인덱스) */
+  private readonly finishOrder: number[] = [];
 
   private constructor(
     private readonly world: World,
@@ -75,6 +112,7 @@ export class Race {
     this.path = TrackPath.fromData(data, 1);
     this.totalLaps = options.laps ?? data.laps;
     this.autopilot = options.autopilot;
+    this.rand = options.seed !== undefined ? mulberry32(options.seed) : Math.random;
 
     // 트랙
     const built = buildTrack(data, this.path, { shadows: quality.shadows, propDensity: quality.level === 'low' ? 0.5 : 1 });
@@ -87,25 +125,59 @@ export class Race {
     if (built.walls) physics.addStaticTrimesh(built.walls.vertices, built.walls.indices, { sensor: false });
     physics.addGroundBox(400, 0.5, 400, 0, data.groundY - 0.5, 0);
 
-    // 플레이어
-    const spawn: Pose = { x: 0, y: 0, z: 0, heading: 0 };
-    this.path.poseAt(-data.gridStartOffset, spawn);
-    this.player = new PlayerKart(options.character, physics, this.path, data.width / 2, quality.shadows, spawn);
-    this.player.sim.controlEnabled = false;
-    this.addKart(this.player);
+    // 아이템
+    if (options.items && data.itemRows.length > 0) {
+      this.items = new ItemSystem(this.path, data.width / 2, new ItemBoxes(data, this.path, quality.shadows), this.rand);
+      world.scene.add(this.items.group);
+    } else {
+      this.items = null;
+    }
+
+    // 출발 그리드: 2열 × 4행, 플레이어는 맨 뒤 (기획서 §13 결정)
+    const botCount = Math.max(0, Math.min(RACE_KART_COUNT - 1, options.botCount));
+    const total = botCount + 1;
+    const botCharacters = CHARACTERS.filter((c) => c.id !== options.character.id).slice(0, botCount);
+    const spawnPose = (gridIndex: number): Pose => {
+      const row = Math.floor(gridIndex / 2);
+      const col = gridIndex % 2;
+      const p: Pose = { x: 0, y: 0, z: 0, heading: 0 };
+      this.path.poseAt(-data.gridStartOffset - row * 4.5, p);
+      const nx = Math.cos(p.heading);
+      const nz = -Math.sin(p.heading);
+      const off = col === 0 ? 2.4 : -2.4;
+      p.x += nx * off;
+      p.z += nz * off;
+      return p;
+    };
+
+    botCharacters.forEach((c, i) => {
+      const kart = new PlayerKart(c, physics, this.path, data.width / 2, quality.shadows, spawnPose(i));
+      kart.sim.controlEnabled = false;
+      this.addKart(kart);
+      const laneOffset = (this.rand() - 0.5) * (data.width - 6);
+      this.bots.push(new BotDriver(kart, this.path, options.botDifficulty, laneOffset, this.rand));
+    });
+
+    const player = new PlayerKart(options.character, physics, this.path, data.width / 2, quality.shadows, spawnPose(total - 1));
+    player.isPlayer = true;
+    player.sim.controlEnabled = false;
+    this.addKart(player);
+    this.player = player;
 
     this.sparks = new DriftSparks(quality.maxParticles);
     world.scene.add(this.sparks.points);
     this.autopilotCtl = new Autopilot(this.path);
 
     this.camera = new ChaseCamera(world.camera);
-    this.visualPos.set(spawn.x, spawn.y, spawn.z);
-    this.camera.snap(this.player.sim, this.visualPos, spawn.heading);
-    world.sun.target.position.set(spawn.x, 0, spawn.z);
+    this.visualPos.set(player.sim.x, player.sim.y, player.sim.z);
+    this.camera.snap(player.sim, this.visualPos, player.sim.heading);
+    world.sun.target.position.set(player.sim.x, 0, player.sim.z);
 
     this.hud = new Hud(uiRoot);
     this.hud.setLap(1, this.totalLaps);
-    this.hud.setRank(1, this.karts.length);
+    this.hud.setRank(total, total);
+    this.rank = total;
+    this.ranking = this.karts.map((_, i) => i);
   }
 
   static async create(world: World, uiRoot: HTMLElement, quality: QualitySettings, options: RaceOptions, fixedDt: number): Promise<Race> {
@@ -121,13 +193,25 @@ export class Race {
     this.karts.push(kart);
     this.trackers.push(new LapTracker(this.path, this.options.track.checkpointCount, this.totalLaps));
     this.world.scene.add(kart.view.root);
+    this.items?.register(kart);
   }
 
-  /** GO 이후 경과 시간 (일시정지 중엔 멈춤) */
-  raceTime = 0;
+  get playerIndex(): number {
+    return this.karts.indexOf(this.player);
+  }
 
   get playerTracker(): LapTracker {
-    return this.trackers[0]!;
+    return this.trackers[this.playerIndex]!;
+  }
+
+  /** 카트의 레이스 거리 (랩 × 길이 + 진행도). 러버밴딩·순위 보조 */
+  raceDistance(i: number): number {
+    const t = this.trackers[i]!;
+    return (t.lap - 1) * this.path.totalLength + this.karts[i]!.progress;
+  }
+
+  rankOfKart(i: number): number {
+    return this.ranking.indexOf(i) + 1;
   }
 
   // ---------------------------------------------------------------- 고정 스텝
@@ -145,21 +229,55 @@ export class Race {
     else this.raceTime += dt;
 
     const player = this.player;
+    const playerIdx = this.playerIndex;
+    const total = this.karts.length;
     if (input.resetPressed && this.phase === 'racing') player.requestRespawn();
 
-    const useAuto = this.autopilot || this.phase === 'finished';
-    const kartInput = useAuto ? this.autopilotCtl.compute(player.sim, player.progress, dt) : input;
-    this.lastSteer = kartInput.steer;
+    // 아이템 사용 (플레이어)
+    if (this.items && this.phase === 'racing' && !this.autopilot && input.itemPressed) {
+      if (this.items.use(player, this.rank, total)) player.stats.itemsUsed++;
+    }
 
-    // 리스폰 직후엔 진행도 점프를 통과로 치지 않는다
-    const wasRespawning = player.respawnTimer > 0;
-    player.preStep(kartInput, dt);
+    // 입력 결정 → 물리 전 처리
+    const playerRaceDist = this.raceDistance(playerIdx);
+    const wasRespawning = this.karts.map((k) => k.respawnTimer > 0);
+    this.karts.forEach((kart, i) => {
+      let kartInput;
+      if (kart === player) {
+        const useAuto = this.autopilot || this.phase === 'finished';
+        kartInput = useAuto ? this.autopilotCtl.compute(player.sim, player.progress, dt) : input;
+        if (useAuto && this.items && this.phase === 'racing' && this.items.heldItem(player)) {
+          this.autoItemHold += dt;
+          if (this.autoItemHold > 2 && this.rand() < dt * 0.8) {
+            if (this.items.use(player, this.rank, total)) player.stats.itemsUsed++;
+            this.autoItemHold = 0;
+          }
+        } else {
+          this.autoItemHold = 0;
+        }
+        this.lastSteer = kartInput.steer;
+      } else {
+        const bot = this.bots[i]!;
+        const before = this.items?.heldItem(kart);
+        kartInput = bot.compute(dt, this.karts, this.raceDistance(i), playerRaceDist, this.phase === 'racing' ? this.items : null, this.rankOfKart(i), total);
+        if (before && this.items && !this.items.heldItem(kart)) kart.stats.itemsUsed++;
+        // 봇 막힘 → 복귀
+        if (this.phase === 'racing' && kart.stuckTime > 3) kart.requestRespawn();
+      }
+      kart.preStep(kartInput, dt);
+      kart.view.syncFromSim(kart.sim, kartInput.steer);
+    });
+
     this.physics.step();
-    player.postStep();
-    if (wasRespawning && player.respawnTimer <= 0) this.playerTracker.resetProgress();
+
+    this.karts.forEach((kart, i) => {
+      kart.postStep();
+      if (wasRespawning[i] && kart.respawnTimer <= 0) this.trackers[i]!.resetProgress();
+      // 보호막이 충돌이 아닌 시간 만료로 끝난 경우는 조용히. 피격으로 터진 건 ItemSystem 이 처리.
+      this.sparks.emit(kart.sim, dt, kart === player ? 1 : 0.5);
+    });
+    this.sparks.update(dt);
     if (player.lastImpact > 4) this.camera.bump(Math.min(1, player.lastImpact / 20));
-    player.view.syncFromSim(player.sim, kartInput.steer);
-    this.sparks.update(player.sim, dt);
 
     if (this.phase === 'racing') this.updateRacing(dt);
     else if (this.phase === 'finished') this.updateFinished(dt);
@@ -180,12 +298,17 @@ export class Race {
         this.player.sim.applyBoost(KART_TUNING.startBoostDuration);
         this.hud.showCenter('GO!', '출발 부스터!', 'go-boost', RACE_RULES.goDisplaySec + 0.4, 'go');
       }
+      // 봇 출발 부스터 (난이도별 확률)
+      for (const bot of this.bots) {
+        if (this.rand() < bot.params.startBoostChance) bot.kart.sim.applyBoost(KART_TUNING.startBoostDuration);
+      }
     }
   }
 
   private updateRacing(dt: number): void {
     const raceTime = this.raceTime;
     const halfW = this.options.track.width / 2;
+    const total = this.karts.length;
     this.karts.forEach((kart, i) => {
       const tracker = this.trackers[i]!;
       if (kart.respawnTimer > 0) return;
@@ -198,6 +321,10 @@ export class Race {
       kart.respawnPose.y = this.tmpPose.y;
       kart.respawnPose.z = this.tmpPose.z;
       kart.respawnPose.heading = this.tmpPose.heading;
+      if (ev.type === 'finish') {
+        this.finishOrder.push(i);
+        if (kart !== this.player) kart.sim.controlEnabled = true; // 봇은 계속 달린다
+      }
       if (kart !== this.player) return;
       if (ev.type === 'lap') {
         this.hud.setLap(tracker.lap, this.totalLaps);
@@ -208,6 +335,27 @@ export class Race {
       }
     });
     this.updateRank();
+
+    // 아이템: 상자 획득, 투사체 이동·적중
+    if (this.items) {
+      this.karts.forEach((kart, i) => {
+        if (kart.respawnTimer > 0) return;
+        this.items!.tryPickup(kart, this.rankOfKart(i), total);
+      });
+      this.items.update(dt, this.karts);
+      for (const ev of this.items.drainEvents()) {
+        if (ev.type === 'pickup') this.itemStats.pickups++;
+        else if (ev.type === 'use') this.itemStats.uses++;
+        else if (ev.type === 'hit') this.itemStats.hits++;
+        else if (ev.type === 'eat') this.itemStats.eats++;
+        else if (ev.type === 'shield-pop') this.itemStats.shieldPops++;
+        if (ev.kart !== this.player) continue;
+        if (ev.type === 'hit') this.hud.showCenter('엉엉!', `${ev.by?.name ?? ''}의 울음 폭탄`, `hit${raceTime.toFixed(1)}`, 1.2, 'small');
+        else if (ev.type === 'eat') this.hud.showCenter('냠냠', '간식 미끼를 밟았다', `eat${raceTime.toFixed(1)}`, 1.2, 'small');
+        else if (ev.type === 'shield-pop') this.hud.showCenter('퐁!', '보호막이 막아냈다', `pop${raceTime.toFixed(1)}`, 1.0, 'small');
+        else if (ev.type === 'use' && ev.item) this.hud.showCenter(ITEMS[ev.item].name, '', `use${raceTime.toFixed(1)}`, 0.8, 'small');
+      }
+    }
   }
 
   private updateRank(): void {
@@ -224,7 +372,8 @@ export class Race {
         distToNext: t.distToNext(kart.progress),
       });
     });
-    this.rank = computeRanking(entries).indexOf('0') + 1;
+    this.ranking = computeRanking(entries).map(Number);
+    this.rank = this.ranking.indexOf(this.playerIndex) + 1;
     this.hud.setRank(this.rank, this.karts.length);
   }
 
@@ -233,16 +382,32 @@ export class Race {
     this.finishTime = finishTime;
     this.player.sim.controlEnabled = true; // 자동 조향으로 계속 달린다
     this.resultTimer = RACE_RULES.resultDelaySec;
-    this.hud.showCenter('완주!', formatTime(finishTime), 'finish', RACE_RULES.resultDelaySec, '');
+    this.hud.showCenter('완주!', `${this.rank}위 · ${formatTime(finishTime)}`, 'finish', RACE_RULES.resultDelaySec, '');
     this.hud.setWrongWay(false);
   }
 
   private updateFinished(dt: number): void {
+    // 완주 후에도 봇 랩·순위는 계속 갱신 (결과표용)
+    const halfW = this.options.track.width / 2;
+    this.karts.forEach((kart, i) => {
+      const tracker = this.trackers[i]!;
+      if (kart.respawnTimer > 0 || tracker.finished) return;
+      const lateral = this.path.lateralOffset(kart.sim.x, kart.sim.z, kart.pathIndex);
+      const ev = tracker.update(kart.progress, lateral, halfW, this.raceTime, dt);
+      if (ev?.type === 'finish') this.finishOrder.push(i);
+    });
     if (this.result) return;
     this.resultTimer -= dt;
     if (this.resultTimer > 0) return;
+    this.updateRank();
     const t = this.playerTracker;
     this.hud.setVisible(false);
+    const standings: StandingRow[] = this.ranking.map((ki, pos) => ({
+      rank: pos + 1,
+      name: this.karts[ki]!.name,
+      time: this.trackers[ki]!.finished ? this.trackers[ki]!.finishTime : null,
+      isPlayer: ki === this.playerIndex,
+    }));
     this.result = new ResultScreen(
       this.uiRoot,
       {
@@ -255,6 +420,9 @@ export class Race {
         driftBoosts: this.player.stats.driftBoosts,
         instantBoosts: this.player.stats.instantBoosts,
         wallHits: this.player.stats.wallHits,
+        itemsUsed: this.player.stats.itemsUsed,
+        hitsTaken: this.player.stats.hitsTaken,
+        standings,
       },
       () => this.onRestart?.(),
     );
@@ -278,7 +446,8 @@ export class Race {
 
   render(alpha: number, frameDt: number): void {
     const player = this.player;
-    player.view.update(player.sim, alpha, this.paused ? 0 : frameDt);
+    const dt = this.paused ? 0 : frameDt;
+    for (const kart of this.karts) kart.view.update(kart.sim, alpha, dt);
     this.visualPos.copy(player.view.root.position);
     if (!this.paused) this.camera.update(player.sim, this.visualPos, player.view.root.rotation.y, this.lookBack, frameDt);
     this.world.sun.position.set(this.visualPos.x + 40, 70, this.visualPos.z + 30);
@@ -286,6 +455,11 @@ export class Race {
 
     const t = this.playerTracker;
     this.hud.setKart(player.sim);
+    this.hud.setStatus(player.sim, dt);
+    if (this.items) {
+      const inv = this.items.inventory(player);
+      this.hud.setItems(inv.slots, inv.rouletteTimer, dt);
+    }
     if (this.phase === 'racing') {
       this.hud.setTimes(this.raceTime, t.currentLapTime(this.raceTime), t.bestLap);
       this.hud.setWrongWay(t.wrongWay);
@@ -297,17 +471,20 @@ export class Race {
   debugText(): string {
     const s = this.player.sim;
     const t = this.playerTracker;
+    const held = this.items?.heldItem(this.player) ?? '-';
     return (
-      `phase ${this.phase}${this.paused ? ' (paused)' : ''}  lap ${t.lap}/${this.totalLaps}  cp next ${t.nextCheckpoint}  rank ${this.rank}\n` +
-      `speed ${(s.speed * 3.6).toFixed(0)} km/h  ${s.offTrack ? 'OFF' : 'on'}-track  progress ${this.player.progress.toFixed(1)}m\n` +
+      `phase ${this.phase}${this.paused ? ' (paused)' : ''}  lap ${t.lap}/${this.totalLaps}  cp next ${t.nextCheckpoint}  rank ${this.rank}/${this.karts.length}\n` +
+      `speed ${(s.speed * 3.6).toFixed(0)} km/h  ${s.offTrack ? 'OFF' : 'on'}-track  progress ${this.player.progress.toFixed(1)}m  item ${held}\n` +
       `drift ${s.drifting ? `L${s.driftLevel} ${s.driftCharge.toFixed(2)}s` : '-'}  boost ${s.boostTimer.toFixed(2)}  steer ${this.lastSteer.toFixed(2)}${this.autopilot ? ' [autopilot]' : ''}\n` +
-      `drift boosts ${this.player.stats.driftBoosts}  instant ${this.player.stats.instantBoosts}  wall hits ${this.player.stats.wallHits}`
+      `status${s.crying ? ' cry' : ''}${s.stunned ? ' stun' : ''}${s.shielded ? ' shield' : ''}${s.invulnerable ? ' invuln' : ''}  bots ${this.bots.length} (lv${this.options.botDifficulty})\n` +
+      `drift boosts ${this.player.stats.driftBoosts}  instant ${this.player.stats.instantBoosts}  wall hits ${this.player.stats.wallHits}  items ${this.player.stats.itemsUsed}  hits ${this.player.stats.hitsTaken}`
     );
   }
 
   dispose(): void {
     this.world.scene.remove(this.trackGroup);
     this.world.scene.remove(this.sparks.points);
+    if (this.items) this.world.scene.remove(this.items.group);
     for (const k of this.karts) this.world.scene.remove(k.view.root);
     this.hud.dispose();
     this.result?.dispose();

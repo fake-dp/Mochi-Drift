@@ -1,6 +1,7 @@
 import type { WebGLRenderer } from 'three';
 import { getCharacter, type CharacterId } from '@shared/data/characters';
 import { getTrack } from '@shared/track';
+import { RACE_KART_COUNT, type BotDifficulty } from '@shared/data/bots';
 import { GameLoop } from './GameLoop';
 import { createRenderer, watchResize } from './Renderer';
 import { World } from './World';
@@ -14,7 +15,7 @@ const FIXED_DT = 1 / 60;
 
 /**
  * 게임 최상위 오케스트레이터: 렌더러·루프·입력을 소유하고 Race 를 만들고 다시 시작한다.
- * 쿼리: ?track=practice&char=kong&laps=3&autopilot&debug&quality=low|mid|high
+ * 쿼리: ?track=practice&char=kong&laps=3&bots=7&difficulty=1&items=0&seed=1&autopilot&debug&quality=low|mid|high
  */
 export class Game {
   readonly quality = getQualitySettings();
@@ -25,6 +26,10 @@ export class Game {
   readonly trackId: string;
   readonly characterId: CharacterId;
   readonly laps: number | undefined;
+  readonly botCount: number;
+  readonly botDifficulty: BotDifficulty;
+  readonly itemsEnabled: boolean;
+  readonly seed: number | undefined;
   autopilot: boolean;
 
   private readonly loop: GameLoop;
@@ -41,6 +46,13 @@ export class Game {
     const laps = Number(params.get('laps'));
     this.laps = Number.isFinite(laps) && laps >= 1 ? Math.floor(laps) : undefined;
     this.autopilot = params.has('autopilot');
+    const bots = Number(params.get('bots'));
+    this.botCount = Number.isFinite(bots) && params.has('bots') ? Math.max(0, Math.min(RACE_KART_COUNT - 1, Math.floor(bots))) : RACE_KART_COUNT - 1;
+    const diff = Number(params.get('difficulty'));
+    this.botDifficulty = (Number.isFinite(diff) && diff >= 1 && diff <= 5 ? Math.floor(diff) : 1) as BotDifficulty;
+    this.itemsEnabled = params.get('items') !== '0';
+    const seed = Number(params.get('seed'));
+    this.seed = Number.isFinite(seed) && params.has('seed') ? seed : undefined;
 
     this.renderer = createRenderer(canvas, this.quality);
     this.world = new World(this.quality);
@@ -73,7 +85,11 @@ export class Game {
         track: getTrack(this.trackId),
         character: getCharacter(this.characterId),
         autopilot: this.autopilot,
+        botCount: this.botCount,
+        botDifficulty: this.botDifficulty,
+        items: this.itemsEnabled,
         ...(this.laps !== undefined ? { laps: this.laps } : {}),
+        ...(this.seed !== undefined ? { seed: this.seed } : {}),
       };
       const race = await Race.create(this.world, this.uiRoot, this.quality, options, FIXED_DT);
       race.setRestartHandler(() => void this.startRace());

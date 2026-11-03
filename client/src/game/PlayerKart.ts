@@ -34,7 +34,13 @@ export class PlayerKart {
   /** 지면에 닿아 있는지 (레이캐스트) */
   grounded = true;
   /** 주행 통계 (별 조건·튜토리얼 판정·스모크 테스트에 사용) */
-  readonly stats = { driftBoosts: 0, instantBoosts: 0, maxDriftLevel: 0, wallHits: 0, falls: 0 };
+  readonly stats = { driftBoosts: 0, instantBoosts: 0, maxDriftLevel: 0, wallHits: 0, falls: 0, itemsUsed: 0, hitsTaken: 0 };
+  /** 플레이어인지 (봇이면 false) */
+  isPlayer = false;
+  /** 표시 이름 */
+  name: string;
+  /** 거의 멈춘 채로 보낸 시간 (봇 막힘 감지) */
+  stuckTime = 0;
   /** 공중일 때 수직 속도 */
   private vy = 0;
 
@@ -54,6 +60,7 @@ export class PlayerKart {
   ) {
     this.sim = new KartSim(character);
     this.view = new KartView(character, shadows);
+    this.name = character.name;
     const mass = KART_TUNING.baseMass * statToMultiplier(character.stats.weight) ** 3;
     this.body = physics.createKartBody(spawn.x, spawn.y + this.radius + 0.05, spawn.z, this.radius, mass);
     this.teleport(spawn);
@@ -72,6 +79,7 @@ export class PlayerKart {
     this.pathIndex = this.path.nearestIndex(pose.x, pose.z);
     this.progress = this.path.progressAt(pose.x, pose.z, this.pathIndex);
     this.respawnTimer = 0;
+    this.stuckTime = 0;
     this.view.snap(this.sim);
   }
 
@@ -98,6 +106,10 @@ export class PlayerKart {
       this.stats.maxDriftLevel = Math.max(this.stats.maxDriftLevel, ev.driftEnded);
     }
     if (ev.instantBoost) this.stats.instantBoosts++;
+    if (ev.hit) this.stats.hitsTaken++;
+    // 막힘 감지 (조작 가능한데 거의 안 움직임)
+    if (sim.controlEnabled && !sim.stunned && input.throttle > 0.5 && Math.abs(sim.speed) < 2.5) this.stuckTime += dt;
+    else this.stuckTime = 0;
 
     // 지면 레이캐스트로 높이 결정 (기획서 §5.1). 바닥에 가까우면 붙이고, 아니면 자유 낙하
     const center = this.body.translation();

@@ -1,19 +1,105 @@
-import { BoxGeometry, Color, ConeGeometry, CylinderGeometry, Group, Mesh, MeshToonMaterial, SphereGeometry } from 'three';
+import type {
+  BufferGeometry} from 'three';
+import {
+  BoxGeometry,
+  BufferAttribute,
+  Color,
+  ConeGeometry,
+  CylinderGeometry,
+  Group,
+  InstancedMesh,
+  Matrix4,
+  Mesh,
+  MeshToonMaterial,
+  Object3D,
+  SphereGeometry,
+} from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { CharacterDef } from '@shared/data/characters';
 import type { KartSim } from '@shared/sim/KartSim';
 
 /**
  * 코드 생성 카트 + 캐릭터 모델 (떡 모양 카트 위의 동글한 친구).
  * 기획서 §3: 2~2.5등신, 큰 눈 + 볼터치, 툰 셰이딩.
+ * 드로우콜: 차체(병합) 1 + 캐릭터(병합) 1 + 바퀴(Instanced) 1 + 불꽃(부스트 중) 1 + 보호막(켜질 때) 1
  */
+
+// 공유 지오메트리·머티리얼 (카트 8대가 같이 쓴다)
+let sharedWheelGeom: CylinderGeometry | null = null;
+let sharedWheelMat: MeshToonMaterial | null = null;
+let sharedFlameGeom: BufferGeometry | null = null;
+let sharedFlameMat: MeshToonMaterial | null = null;
+let sharedShieldGeom: SphereGeometry | null = null;
+let sharedShieldMat: MeshToonMaterial | null = null;
+let sharedBodyMat: MeshToonMaterial | null = null;
+const bodyGeomCache = new Map<string, BufferGeometry>();
+const mochiGeomCache = new Map<string, BufferGeometry>();
+
+function colored(geom: BufferGeometry, color: Color): BufferGeometry {
+  const n = geom.getAttribute('position').count;
+  const arr = new Float32Array(n * 3);
+  for (let i = 0; i < n; i++) {
+    arr[i * 3] = color.r;
+    arr[i * 3 + 1] = color.g;
+    arr[i * 3 + 2] = color.b;
+  }
+  geom.setAttribute('color', new BufferAttribute(arr, 3));
+  return geom;
+}
+
+function bodyGeometry(kartColor: Color): BufferGeometry {
+  const key = kartColor.getHexString();
+  const cached = bodyGeomCache.get(key);
+  if (cached) return cached;
+  const chassis = new BoxGeometry(1.5, 0.45, 2.1);
+  chassis.translate(0, 0.45, 0);
+  const bumper = new SphereGeometry(0.55, 12, 8);
+  bumper.scale(1.4, 0.6, 0.8);
+  bumper.translate(0, 0.42, 1.0);
+  const seat = new BoxGeometry(1.1, 0.35, 0.9);
+  seat.translate(0, 0.75, -0.35);
+  const merged = mergeGeometries([colored(chassis, kartColor), colored(bumper, kartColor), colored(seat, new Color('#6b4e7a'))], false);
+  bodyGeomCache.set(key, merged);
+  return merged;
+}
+
+function mochiGeometry(color: Color): BufferGeometry {
+  const key = color.getHexString();
+  const cached = mochiGeomCache.get(key);
+  if (cached) return cached;
+  const parts: BufferGeometry[] = [];
+  const body = new SphereGeometry(0.62, 18, 14);
+  body.scale(1.05, 0.95, 1);
+  parts.push(colored(body, color));
+  const eyeColor = new Color('#2d2330');
+  for (const sx of [-0.22, 0.22]) {
+    const eye = new SphereGeometry(0.09, 8, 6);
+    eye.translate(sx, 0.12, 0.55);
+    parts.push(colored(eye, eyeColor));
+  }
+  const blushColor = new Color('#ff9fb6');
+  for (const sx of [-0.38, 0.38]) {
+    const blush = new SphereGeometry(0.1, 8, 6);
+    blush.scale(1.2, 0.7, 0.4);
+    blush.translate(sx, -0.05, 0.48);
+    parts.push(colored(blush, blushColor));
+  }
+  const merged = mergeGeometries(parts, false);
+  mochiGeomCache.set(key, merged);
+  return merged;
+}
+
 export class KartView {
   readonly root = new Group();
   /** 기울기·점프·말랑 애니메이션용 */
   private readonly body = new Group();
-  private readonly wheels: Mesh[] = [];
-  private readonly frontWheels: Mesh[] = [];
-  private readonly flames: Mesh[] = [];
+  private readonly wheels: InstancedMesh;
+  private readonly flames: Mesh;
   private readonly mochi: Mesh;
+  private readonly shield: Mesh;
+  private readonly tears: Mesh;
+  private readonly wheelDummy = new Object3D();
+  private readonly wheelMatrix = new Matrix4();
   private wheelSpin = 0;
   private hopY = 0;
   private hopVel = 0;
@@ -28,75 +114,68 @@ export class KartView {
   private curY = 0;
   private curHeading = 0;
   private steerVisual = 0;
+  private time = Math.random() * 10;
 
   constructor(character: CharacterDef, shadows: boolean) {
     const tone = new Color(character.color);
     const kartColor = tone.clone().lerp(new Color('#ff8aa6'), 0.35);
 
-    // 차체: 둥근 떡 느낌의 납작한 상자 + 앞 범퍼
-    const chassis = new Mesh(new BoxGeometry(1.5, 0.45, 2.1, 1, 1, 1), new MeshToonMaterial({ color: kartColor }));
-    chassis.position.y = 0.45;
-    chassis.castShadow = shadows;
-    const bumper = new Mesh(new SphereGeometry(0.55, 12, 8), chassis.material);
-    bumper.scale.set(1.4, 0.6, 0.8);
-    bumper.position.set(0, 0.42, 1.0);
-    bumper.castShadow = shadows;
-    const seat = new Mesh(new BoxGeometry(1.1, 0.35, 0.9), new MeshToonMaterial({ color: '#6b4e7a' }));
-    seat.position.set(0, 0.75, -0.35);
+    sharedBodyMat ??= new MeshToonMaterial({ vertexColors: true });
+    const bodyMesh = new Mesh(bodyGeometry(kartColor), sharedBodyMat);
+    bodyMesh.castShadow = shadows;
 
-    // 캐릭터: 동글한 몸 + 큰 눈 + 볼터치 (앞은 +Z)
-    this.mochi = new Mesh(new SphereGeometry(0.62, 18, 14), new MeshToonMaterial({ color: character.color }));
+    this.mochi = new Mesh(mochiGeometry(tone), sharedBodyMat);
     this.mochi.position.set(0, 1.35, -0.25);
-    this.mochi.scale.set(1.05, 0.95, 1);
     this.mochi.castShadow = shadows;
-    const eyeMat = new MeshToonMaterial({ color: '#2d2330' });
-    const eyeGeom = new SphereGeometry(0.09, 8, 6);
-    for (const sx of [-0.22, 0.22]) {
-      const eye = new Mesh(eyeGeom, eyeMat);
-      eye.position.set(sx, 0.12, 0.55);
-      this.mochi.add(eye);
-    }
-    const blushMat = new MeshToonMaterial({ color: '#ff9fb6' });
-    const blushGeom = new SphereGeometry(0.1, 8, 6);
-    for (const sx of [-0.38, 0.38]) {
-      const blush = new Mesh(blushGeom, blushMat);
-      blush.scale.set(1.2, 0.7, 0.4);
-      blush.position.set(sx, -0.05, 0.48);
-      this.mochi.add(blush);
-    }
 
-    // 바퀴 4개
-    const wheelGeom = new CylinderGeometry(0.32, 0.32, 0.3, 12);
-    wheelGeom.rotateZ(Math.PI / 2);
-    const wheelMat = new MeshToonMaterial({ color: '#3b2f3f' });
-    for (const [x, z] of [
-      [-0.85, 0.7],
-      [0.85, 0.7],
-      [-0.85, -0.75],
-      [0.85, -0.75],
-    ] as const) {
-      const w = new Mesh(wheelGeom, wheelMat);
-      w.position.set(x, 0.32, z);
-      w.castShadow = shadows;
-      this.wheels.push(w);
-      if (z > 0) this.frontWheels.push(w);
-      this.body.add(w);
-    }
+    // 눈물 (울음 상태에서만 보임)
+    const tearGeom = mergeGeometries(
+      [-0.22, 0.22].map((sx) => {
+        const t = new SphereGeometry(0.07, 6, 5);
+        t.scale(0.7, 1.6, 0.7);
+        t.translate(sx, -0.08, 0.58);
+        return t;
+      }),
+      false,
+    );
+    this.tears = new Mesh(tearGeom, new MeshToonMaterial({ color: '#7fd4ff' }));
+    this.tears.visible = false;
+    this.mochi.add(this.tears);
 
-    // 부스트 불꽃 (뒤쪽 2개)
-    const flameGeom = new ConeGeometry(0.22, 1.2, 8);
-    flameGeom.rotateX(Math.PI / 2);
-    const flameMat = new MeshToonMaterial({ color: '#ffb347', emissive: new Color('#ff7a1a'), emissiveIntensity: 1 });
-    for (const x of [-0.45, 0.45]) {
-      const f = new Mesh(flameGeom, flameMat);
-      f.position.set(x, 0.45, -1.6);
-      f.visible = false;
-      this.flames.push(f);
-      this.body.add(f);
-    }
+    // 바퀴 4개 (Instanced)
+    sharedWheelGeom ??= (() => {
+      const g = new CylinderGeometry(0.32, 0.32, 0.3, 12);
+      g.rotateZ(Math.PI / 2);
+      return g;
+    })();
+    sharedWheelMat ??= new MeshToonMaterial({ color: '#3b2f3f' });
+    this.wheels = new InstancedMesh(sharedWheelGeom, sharedWheelMat, 4);
+    this.wheels.castShadow = shadows;
+    this.updateWheels(0, 0);
 
-    this.body.add(chassis, bumper, seat, this.mochi);
-    this.root.add(this.body);
+    // 부스트 불꽃 (뒤쪽 2개를 하나로 병합)
+    sharedFlameGeom ??= (() => {
+      const parts = [-0.45, 0.45].map((x) => {
+        const f = new ConeGeometry(0.22, 1.2, 8);
+        f.rotateX(Math.PI / 2);
+        f.translate(x, 0.45, -1.6);
+        return f;
+      });
+      return mergeGeometries(parts, false);
+    })();
+    sharedFlameMat ??= new MeshToonMaterial({ color: '#ffb347', emissive: new Color('#ff7a1a'), emissiveIntensity: 1 });
+    this.flames = new Mesh(sharedFlameGeom, sharedFlameMat);
+    this.flames.visible = false;
+
+    // 비눗방울 보호막
+    sharedShieldGeom ??= new SphereGeometry(1.9, 20, 14);
+    sharedShieldMat ??= new MeshToonMaterial({ color: '#b9f0ff', transparent: true, opacity: 0.35, depthWrite: false });
+    this.shield = new Mesh(sharedShieldGeom, sharedShieldMat);
+    this.shield.position.y = 0.9;
+    this.shield.visible = false;
+
+    this.body.add(bodyMesh, this.mochi, this.wheels, this.flames);
+    this.root.add(this.body, this.shield);
   }
 
   /** 드리프트 시작 시 깡총 */
@@ -125,8 +204,28 @@ export class KartView {
     this.curHeading = this.prevHeading = sim.heading;
   }
 
+  private updateWheels(spin: number, steerAngle: number): void {
+    const d = this.wheelDummy;
+    const positions = [
+      [-0.85, 0.7],
+      [0.85, 0.7],
+      [-0.85, -0.75],
+      [0.85, -0.75],
+    ] as const;
+    for (let i = 0; i < 4; i++) {
+      const [x, z] = positions[i]!;
+      d.position.set(x, 0.32, z);
+      d.rotation.set(spin, z > 0 ? steerAngle : 0, 0, 'YXZ');
+      d.updateMatrix();
+      this.wheelMatrix.copy(d.matrix);
+      this.wheels.setMatrixAt(i, this.wheelMatrix);
+    }
+    this.wheels.instanceMatrix.needsUpdate = true;
+  }
+
   /** 렌더 프레임마다 호출 */
   update(sim: KartSim, alpha: number, dt: number): void {
+    this.time += dt;
     this.root.position.set(lerp(this.prevX, this.curX, alpha), lerp(this.prevY, this.curY, alpha), lerp(this.prevZ, this.curZ, alpha));
     this.root.rotation.y = lerpAngle(this.prevHeading, this.curHeading, alpha);
 
@@ -153,23 +252,32 @@ export class KartView {
 
     // 바퀴
     this.wheelSpin += (sim.speed / 0.32) * dt;
-    for (const w of this.wheels) w.rotation.x = this.wheelSpin;
-    const steerAngle = -this.steerVisual * 0.45;
-    for (const w of this.frontWheels) w.rotation.y = steerAngle;
+    this.updateWheels(this.wheelSpin, -this.steerVisual * 0.45);
 
-    // 캐릭터 말랑: 부스트 중엔 뒤로 쭉, 착지 땐 납작
+    // 캐릭터 말랑: 부스트 중엔 뒤로 쭉, 착지 땐 납작, 울 땐 떨림, 냠냠 땐 통통
     const stretch = sim.boosting ? 1.12 : 1;
-    this.mochi.scale.set(1.05 * sq, 0.95 / sq, stretch);
+    let wob = 1;
+    if (sim.stunned) wob = 1 + Math.abs(Math.sin(this.time * 14)) * 0.12;
+    else if (sim.crying) wob = 1 + Math.sin(this.time * 30) * 0.03;
+    this.mochi.scale.set(sq * wob, (1 / sq) * (sim.stunned ? 1 / wob : 1), stretch);
     this.mochi.rotation.x = sim.boosting ? -0.15 : 0;
+    this.mochi.rotation.z = sim.crying ? Math.sin(this.time * 20) * 0.08 : 0;
+    this.tears.visible = sim.crying;
 
     // 불꽃
-    const flameOn = sim.boosting;
-    for (const f of this.flames) {
-      f.visible = flameOn;
-      if (flameOn) {
-        const flicker = 0.8 + Math.random() * 0.4;
-        f.scale.set(flicker, flicker, 1 + Math.random() * 0.5);
-      }
+    this.flames.visible = sim.boosting;
+    if (sim.boosting) {
+      const flicker = 0.8 + Math.random() * 0.4;
+      this.flames.scale.set(flicker, flicker, 1 + Math.random() * 0.5);
+    }
+
+    // 보호막
+    this.shield.visible = sim.shielded;
+    if (sim.shielded) {
+      const pulse = 1 + Math.sin(this.time * 6) * 0.04;
+      // 사라지기 1.5초 전부터 깜빡임
+      const blink = sim.shieldTimer < 1.5 ? (Math.sin(this.time * 18) > 0 ? 1 : 0.5) : 1;
+      this.shield.scale.setScalar(pulse * blink);
     }
   }
 }

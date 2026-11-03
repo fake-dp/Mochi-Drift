@@ -179,3 +179,79 @@ describe('KartSim', () => {
     expect(sim.heading).toBe(0);
   });
 });
+
+describe('KartSim 상태 효과 (아이템)', () => {
+  it('울음 폭탄: 감속 + 지속 후 회복, 무적 1초 추가', () => {
+    const sim = new KartSim(getCharacter('kong'));
+    run(sim, input({ throttle: 1 }), 4);
+    expect(sim.applyHit('cry', 2.0)).toBe(true);
+    expect(sim.events.hit).toBe('cry');
+    expect(sim.crying).toBe(true);
+    expect(sim.invulnTimer).toBeCloseTo(3.0);
+    run(sim, input({ throttle: 1 }), 1.5);
+    expect(sim.speed).toBeLessThan(KART_TUNING.baseMaxSpeed * 0.6);
+    // 무적 중엔 다시 안 맞는다
+    expect(sim.applyHit('cry', 2.0)).toBe(false);
+    run(sim, input({ throttle: 1 }), 5);
+    expect(sim.crying).toBe(false);
+    expect(sim.speed).toBeCloseTo(KART_TUNING.baseMaxSpeed, 2);
+  });
+
+  it('간식 미끼: 멈추고 조작 불가, 지속 후 다시 출발', () => {
+    const sim = new KartSim(getCharacter('kong'));
+    run(sim, input({ throttle: 1 }), 4);
+    sim.applyHit('eat', 1.2);
+    expect(sim.stunned).toBe(true);
+    expect(sim.speed).toBe(0);
+    run(sim, input({ throttle: 1, steer: 1 }), 1.0);
+    expect(sim.speed).toBe(0);
+    expect(sim.heading).toBe(0);
+    run(sim, input({ throttle: 1 }), 1.0);
+    expect(sim.stunned).toBe(false);
+    expect(sim.speed).toBeGreaterThan(5);
+  });
+
+  it('보호막은 공격 1회를 막고 터진다', () => {
+    const sim = new KartSim(getCharacter('kong'));
+    sim.activateShield(8);
+    expect(sim.shielded).toBe(true);
+    expect(sim.applyHit('cry', 2.0)).toBe(false);
+    expect(sim.events.shieldPopped).toBe(true);
+    expect(sim.shielded).toBe(false);
+    expect(sim.crying).toBe(false);
+    run(sim, input(), 1.2); // 무적 1초 지나면
+    expect(sim.applyHit('cry', 2.0)).toBe(true);
+  });
+
+  it('보호막은 시간이 지나면 사라진다', () => {
+    const sim = new KartSim(getCharacter('kong'));
+    sim.activateShield(1.0);
+    run(sim, input(), 1.1);
+    expect(sim.shielded).toBe(false);
+  });
+
+  it('밀침은 속도 벡터에 더해지고 감쇠한다', () => {
+    const sim = new KartSim(getCharacter('kong'));
+    sim.push(9, 0);
+    sim.step(input(), DT);
+    expect(sim.velX).toBeGreaterThan(5);
+    run(sim, input(), 1.5);
+    expect(Math.abs(sim.velX)).toBeLessThan(0.05);
+  });
+
+  it('외부 속도 배율(봇 난이도·러버밴딩)이 최고 속도에 반영된다', () => {
+    const sim = new KartSim(getCharacter('kong'));
+    sim.externalSpeedMult = 0.9;
+    expect(sim.maxSpeed).toBeCloseTo(KART_TUNING.baseMaxSpeed * 0.9);
+  });
+
+  it('피격되면 드리프트가 끊긴다', () => {
+    const sim = new KartSim(getCharacter('kong'));
+    run(sim, input({ throttle: 1 }), 3);
+    run(sim, input({ throttle: 1, steer: 1, drift: true }), 1);
+    expect(sim.drifting).toBe(true);
+    sim.applyHit('cry', 2.0);
+    expect(sim.drifting).toBe(false);
+    expect(sim.driftCharge).toBe(0);
+  });
+});

@@ -26,6 +26,8 @@ export interface TrackData {
   groundY: number;
   /** 벽 높이 (0이면 벽 없음) */
   wallHeight: number;
+  /** 아이템 상자 줄: 트랙 길이 비율(0~1) 위치에 count 개를 가로로 배치 (기획서 §8: 3~4곳) */
+  itemRows: Array<{ at: number; count: number }>;
   /** 색상 테마 (코드 생성 지오메트리용) */
   colors: {
     road: string;

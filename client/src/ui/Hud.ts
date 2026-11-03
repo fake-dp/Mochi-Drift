@@ -1,6 +1,10 @@
 import { DRIFT_LEVEL_COLORS, driftChargeProgress } from '@shared/data/kart';
+import { ITEMS, type ItemId } from '@shared/data/items';
 import type { KartSim } from '@shared/sim/KartSim';
 import { formatTime } from './format';
+import { ITEM_ICONS } from './itemIcons';
+
+const ROULETTE_ORDER: ItemId[] = ['cry-bomb', 'snack-lure', 'bubble-shield', 'courage-boost'];
 
 /**
  * 레이스 HUD: 순위, 랩, 타이머, 속도, 드리프트 게이지, 중앙 메시지(카운트다운·랩 알림), 역주행 경고.
@@ -20,9 +24,18 @@ export class Hud {
   private readonly center: HTMLElement;
   private readonly sub: HTMLElement;
   private readonly wrongWay: HTMLElement;
+  private readonly slots: HTMLElement[] = [];
+  private readonly slotIcons: HTMLElement[] = [];
+  private readonly slotNames: HTMLElement[] = [];
+  private readonly fxCry: HTMLElement;
+  private readonly fxEat: HTMLElement;
+  private readonly statusLine: HTMLElement;
   private readonly cache = new Map<HTMLElement, string>();
   private centerTimer = 0;
   private centerKey = '';
+  private rouletteTick = 0;
+  private rouletteIndex = 0;
+  private eatTimer = 0;
 
   constructor(parent: HTMLElement) {
     this.root = document.createElement('div');
@@ -39,6 +52,13 @@ export class Hud {
       </div>
       <div class="hud-center"><div class="hud-center-main"></div><div class="hud-center-sub"></div></div>
       <div class="hud-wrongway">반대 방향!</div>
+      <div class="hud-items">
+        <div class="hud-slot hud-slot-main"><div class="hud-slot-icon"></div><div class="hud-slot-name"></div></div>
+        <div class="hud-slot hud-slot-sub"><div class="hud-slot-icon"></div><div class="hud-slot-name"></div></div>
+        <div class="hud-status"></div>
+      </div>
+      <div class="hud-fx-cry"></div>
+      <div class="hud-fx-eat">냠냠…</div>
     `;
     parent.appendChild(this.root);
     const q = (sel: string): HTMLElement => this.root.querySelector(sel) as HTMLElement;
@@ -54,6 +74,59 @@ export class Hud {
     this.center = q('.hud-center-main');
     this.sub = q('.hud-center-sub');
     this.wrongWay = q('.hud-wrongway');
+    this.root.querySelectorAll('.hud-slot').forEach((el) => {
+      this.slots.push(el as HTMLElement);
+      this.slotIcons.push(el.querySelector('.hud-slot-icon') as HTMLElement);
+      this.slotNames.push(el.querySelector('.hud-slot-name') as HTMLElement);
+    });
+    this.fxCry = q('.hud-fx-cry');
+    this.fxEat = q('.hud-fx-eat');
+    this.statusLine = q('.hud-status');
+  }
+
+  /**
+   * 아이템 슬롯 표시. 룰렛 중이면 첫 빈 슬롯에서 아이템이 돌아간다.
+   */
+  setItems(slots: ReadonlyArray<ItemId | null>, rouletteTimer: number, dt: number): void {
+    let rouletteSlot = -1;
+    if (rouletteTimer > 0) {
+      rouletteSlot = slots.indexOf(null);
+      this.rouletteTick += dt;
+      if (this.rouletteTick > 0.08) {
+        this.rouletteTick = 0;
+        this.rouletteIndex = (this.rouletteIndex + 1) % ROULETTE_ORDER.length;
+      }
+    }
+    for (let i = 0; i < this.slots.length; i++) {
+      const slot = this.slots[i]!;
+      const icon = this.slotIcons[i]!;
+      const name = this.slotNames[i]!;
+      let item = slots[i] ?? null;
+      let rolling = false;
+      if (i === rouletteSlot) {
+        item = ROULETTE_ORDER[this.rouletteIndex]!;
+        rolling = true;
+      }
+      const key = item ? `${item}${rolling ? ':r' : ''}` : '';
+      if (this.cache.get(slot) === key) continue;
+      this.cache.set(slot, key);
+      slot.classList.toggle('filled', Boolean(item) && !rolling);
+      slot.classList.toggle('rolling', rolling);
+      icon.innerHTML = item ? ITEM_ICONS[item] : '';
+      name.textContent = item && !rolling ? ITEMS[item].name : '';
+    }
+  }
+
+  /** 상태 효과 연출 (플레이어) */
+  setStatus(sim: KartSim, dt: number): void {
+    this.fxCry.classList.toggle('show', sim.crying);
+    if (sim.stunned) this.eatTimer = 0.6;
+    else this.eatTimer = Math.max(0, this.eatTimer - dt);
+    this.fxEat.classList.toggle('show', sim.stunned || this.eatTimer > 0);
+    let status = '';
+    if (sim.shielded) status = `보호막 ${Math.ceil(sim.shieldTimer)}`;
+    else if (sim.crying) status = '엉엉…';
+    this.set(this.statusLine, status);
   }
 
   private set(el: HTMLElement, text: string): void {

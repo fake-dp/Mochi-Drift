@@ -8,6 +8,12 @@
   "gridStartOffset": 6,
   "groundY": 0,
   "wallHeight": 1.2,
+  "itemRows": [
+    { "at": 0.12, "count": 4 },
+    { "at": 0.4, "count": 4 },
+    { "at": 0.66, "count": 3 },
+    { "at": 0.88, "count": 4 }
+  ],
   "colors": {
     "road": "#d9cbbd",
     "curbA": "#ff8aa6",

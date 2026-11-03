@@ -50,7 +50,8 @@ try {
     if (m.type() === 'error') errors.push(`console: ${m.text()}`);
   });
 
-  await page.goto(`${URL_BASE}/?debug`);
+  const { runScenario, scenarioQuery } = await import('./smoke-scenarios.mjs');
+  await page.goto(`${URL_BASE}/?debug${scenarioQuery(scenario)}`);
   await page.waitForFunction(() => Boolean(window.__mochi), null, { timeout: 15000 });
   await sleep(1500);
 
@@ -60,7 +61,6 @@ try {
   if (stats.drawCalls > 150) throw new Error(`드로우콜 ${stats.drawCalls} > 150 (기획서 §10.4)`);
   await page.screenshot({ path: new URL('./out/smoke-boot.png', import.meta.url).pathname });
 
-  const { runScenario } = await import('./smoke-scenarios.mjs');
   await runScenario(scenario, page, { sleep, outDir: new URL('./out/', import.meta.url).pathname });
 
   if (errors.length) {

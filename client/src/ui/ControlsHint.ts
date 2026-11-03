@@ -10,6 +10,7 @@ export class ControlsHint {
       '<span><b>↓/S</b> 브레이크</span>',
       '<span><b>←→/AD</b> 조향</span>',
       '<span><b>Shift/Space</b> 드리프트</span>',
+      '<span><b>Ctrl/E</b> 아이템</span>',
       '<span><b>C</b> 뒤보기</span>',
       '<span><b>R</b> 되돌리기</span>',
     ].join('');

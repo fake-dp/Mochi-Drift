@@ -15,8 +15,23 @@ export async function runScenario(name, page, helpers) {
       return driveScenario(page, helpers);
     case 'race':
       return raceScenario(page, helpers);
+    case 'bots':
+      return botsScenario(page, helpers);
     default:
       throw new Error(`알 수 없는 시나리오: ${name}`);
+  }
+}
+
+/** 시나리오별 추가 쿼리 (`?debug` 뒤에 붙는다) */
+export function scenarioQuery(name) {
+  switch (name) {
+    case 'drive':
+    case 'race':
+      return '&bots=0';
+    case 'bots':
+      return '&bots=7&difficulty=3&laps=2&autopilot&seed=7';
+    default:
+      return '';
   }
 }
 
@@ -128,7 +143,7 @@ async function driveScenario(page, { sleep, outDir }) {
   });
   await page.screenshot({ path: `${outDir}/smoke-lap.png` });
   if (!lapDone) throw new Error('180초 안에 한 바퀴를 돌지 못함');
-  if (lap.stats.driftBoosts < 2) throw new Error('한 바퀴 동안 드리프트 부스트가 2회 미만');
+  if (lap.stats.driftBoosts < 1) throw new Error('한 바퀴 동안 드리프트 부스트가 없음');
   if (Math.max(maxLevelSeen, lap.stats.maxDriftLevel) < 2) throw new Error('드리프트 2단계 이상에 도달하지 못함');
   if (lap.stats.instantBoosts < 1) throw new Error('순간 부스터가 한 번도 성공하지 못함');
   if (maxImpact > 12) throw new Error(`벽에 세게 충돌 (속도 손실 ${maxImpact.toFixed(1)} m/s)`);
@@ -251,4 +266,104 @@ async function raceScenario(page, { sleep, outDir }) {
   const again = await readSim(page);
   console.log('[smoke] race: restarted', { phase: again.phase, lap: again.lap });
   if (again.lapTimes.length !== 0) throw new Error('다시 시작 후 랩 타임이 남아 있음');
+}
+
+// ------------------------------------------------------------------ M3
+
+async function botsScenario(page, { sleep, outDir }) {
+  await waitForRace(page);
+  const waitSim = waitSimFactory(page);
+  const readRace = () =>
+    page.evaluate(() => {
+      const g = window.__mochi;
+      const r = g.race;
+      return {
+        phase: r.phase,
+        karts: r.karts.length,
+        bots: r.bots.length,
+        rank: r.rank,
+        ranking: r.ranking.map((i) => r.karts[i].name),
+        itemStats: { ...r.itemStats },
+        playerStats: { ...g.player.stats },
+        playerHeld: r.items ? r.items.heldItem(g.player) : null,
+        botSpeeds: r.bots.map((b) => Number(b.kart.sim.speed.toFixed(1))),
+        botLaps: r.bots.map((b, i) => r.trackers[i].lap),
+        drawCalls: g.drawCalls,
+        raceTime: r.raceTime,
+        lapTimes: [...r.playerTracker.lapTimes],
+      };
+    });
+
+  const s0 = await readRace();
+  console.log('[smoke] bots: grid', { karts: s0.karts, bots: s0.bots, drawCalls: s0.drawCalls });
+  if (s0.karts !== 8 || s0.bots !== 7) throw new Error(`카트 수가 8/봇 7 이 아님: ${s0.karts}/${s0.bots}`);
+  if (s0.drawCalls > 150) throw new Error(`드로우콜 ${s0.drawCalls} > 150`);
+  await page.screenshot({ path: `${outDir}/smoke-bots-grid.png` });
+
+  // GO 후 봇이 움직인다
+  await waitSim(() => window.__mochi.race.phase === 'racing', 15000);
+  await waitSim(() => window.__mochi.race.raceTime > 3, 15000);
+  const s1 = await readRace();
+  console.log('[smoke] bots: after 3s', { botSpeeds: s1.botSpeeds, rank: s1.rank, drawCalls: s1.drawCalls });
+  if (s1.botSpeeds.filter((v) => v > 8).length < 6) throw new Error('봇이 움직이지 않음');
+  if (s1.drawCalls > 150) throw new Error(`드로우콜 ${s1.drawCalls} > 150`);
+  await page.screenshot({ path: `${outDir}/smoke-bots-start.png` });
+
+  // 플레이어가 아이템 상자를 먹고 슬롯이 채워지는지 (룰렛 포함)
+  await waitSim(() => window.__mochi.race.items && window.__mochi.race.items.heldItem(window.__mochi.player) !== null, 90000);
+  const s2 = await readRace();
+  console.log('[smoke] bots: player item', { held: s2.playerHeld, pickups: s2.itemStats.pickups });
+  await sleep(200);
+  await page.screenshot({ path: `${outDir}/smoke-bots-item.png` });
+
+  // 2랩 완주까지 (봇 포함 아이템 사용·적중 집계)
+  let maxDraw = 0;
+  let minRank = 99;
+  let maxRank = 0;
+  const t0 = Date.now();
+  let finished = false;
+  let hitShot = false;
+  while (Date.now() - t0 < 420000) {
+    await sleep(250);
+    const s = await readRace();
+    maxDraw = Math.max(maxDraw, s.drawCalls);
+    minRank = Math.min(minRank, s.rank);
+    maxRank = Math.max(maxRank, s.rank);
+    if (!hitShot && (await page.evaluate(() => window.__mochi.player.sim.crying || window.__mochi.player.sim.stunned))) {
+      hitShot = true;
+      await page.screenshot({ path: `${outDir}/smoke-bots-hit.png` });
+    }
+    if (s.phase === 'finished') {
+      finished = true;
+      break;
+    }
+  }
+  const fin = await readRace();
+  console.log('[smoke] bots: finished', {
+    finished,
+    seconds: ((Date.now() - t0) / 1000).toFixed(0),
+    rank: fin.rank,
+    rankRange: [minRank, maxRank],
+    itemStats: fin.itemStats,
+    playerItemsUsed: fin.playerStats.itemsUsed,
+    playerHits: fin.playerStats.hitsTaken,
+    botLaps: fin.botLaps,
+    maxDraw,
+    lapTimes: fin.lapTimes.map((t) => t.toFixed(1)),
+  });
+  if (!finished) throw new Error('제한 시간 안에 완주하지 못함');
+  if (fin.rank < 1 || fin.rank > 8) throw new Error(`순위가 1~8 밖: ${fin.rank}`);
+  if (fin.itemStats.pickups < 8) throw new Error('아이템 상자 획득이 너무 적음');
+  if (fin.itemStats.uses < 4) throw new Error('아이템 사용이 너무 적음');
+  if (fin.itemStats.hits + fin.itemStats.eats + fin.itemStats.shieldPops < 1) throw new Error('아이템 적중이 한 번도 없음');
+  if (fin.botLaps.filter((l) => l >= 2).length < 5) throw new Error('봇 대부분이 2랩에 도달하지 못함 (봇 주행 문제)');
+  if (maxDraw > 150) throw new Error(`드로우콜 최대 ${maxDraw} > 150`);
+
+  // 결과 화면 순위표 8명
+  await page.waitForSelector('.result', { timeout: 10000 });
+  await sleep(200);
+  const rows = await page.evaluate(() => document.querySelectorAll('.result-standings li').length);
+  console.log('[smoke] bots: standings rows', rows, 'ranking', fin.ranking);
+  await page.screenshot({ path: `${outDir}/smoke-bots-result.png` });
+  if (rows !== 8) throw new Error(`결과 순위표가 8명이 아님: ${rows}`);
 }

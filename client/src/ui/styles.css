@@ -485,3 +485,186 @@ body {
     display: none;
   }
 }
+
+/* ---- 아이템 슬롯 ---- */
+.hud-items {
+  position: absolute;
+  left: 20px;
+  bottom: 18px;
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+}
+
+.hud-slot {
+  position: relative;
+  width: 72px;
+  height: 72px;
+  border-radius: 20px;
+  background: var(--panel);
+  box-shadow: 0 6px 18px rgba(59, 47, 63, 0.15);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  transition: transform 0.15s;
+}
+
+.hud-slot-sub {
+  width: 52px;
+  height: 52px;
+  border-radius: 16px;
+  opacity: 0.85;
+}
+
+.hud-slot.filled {
+  transform: scale(1.06);
+  box-shadow: 0 0 0 3px var(--strawberry), 0 6px 18px rgba(59, 47, 63, 0.2);
+}
+
+.hud-slot.rolling .hud-slot-icon {
+  animation: roll 0.16s linear infinite;
+}
+
+@keyframes roll {
+  0% {
+    transform: translateY(-4px);
+    opacity: 0.5;
+  }
+  100% {
+    transform: translateY(4px);
+    opacity: 1;
+  }
+}
+
+.hud-slot-icon {
+  width: 44px;
+  height: 44px;
+}
+
+.hud-slot-sub .hud-slot-icon {
+  width: 32px;
+  height: 32px;
+}
+
+.hud-slot-icon svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.hud-slot-name {
+  position: absolute;
+  bottom: -18px;
+  left: 50%;
+  transform: translateX(-50%);
+  white-space: nowrap;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--plum);
+}
+
+.hud-slot-sub .hud-slot-name {
+  display: none;
+}
+
+.hud-status {
+  margin-left: 6px;
+  margin-bottom: 6px;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--plum);
+}
+
+/* ---- 피격 연출 ---- */
+.hud-fx-cry {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.25s;
+  background: radial-gradient(ellipse at center, rgba(127, 212, 255, 0) 45%, rgba(127, 212, 255, 0.55) 100%);
+  -webkit-backdrop-filter: blur(0px);
+  backdrop-filter: blur(0px);
+}
+
+.hud-fx-cry.show {
+  opacity: 1;
+  animation: sob 0.5s ease-in-out infinite alternate;
+}
+
+@keyframes sob {
+  0% {
+    background-size: 100% 100%;
+  }
+  100% {
+    background-size: 110% 110%;
+  }
+}
+
+.hud-fx-eat {
+  position: absolute;
+  left: 50%;
+  top: 42%;
+  transform: translate(-50%, -50%) scale(0.6);
+  padding: 8px 24px;
+  border-radius: 999px;
+  background: var(--panel);
+  color: var(--plum);
+  font-size: 30px;
+  font-weight: 900;
+  opacity: 0;
+  transition: opacity 0.15s, transform 0.2s cubic-bezier(0.2, 1.4, 0.4, 1);
+}
+
+.hud-fx-eat.show {
+  opacity: 1;
+  transform: translate(-50%, -50%) scale(1);
+}
+
+/* ---- 결과 화면 순위표 ---- */
+.result-standings {
+  list-style: none;
+  margin: 8px 0 4px;
+  padding: 6px 10px;
+  max-height: 196px;
+  overflow: auto;
+  border-radius: 14px;
+  background: rgba(107, 78, 122, 0.06);
+  font-size: 13px;
+  text-align: left;
+}
+
+.result-standings li {
+  display: flex;
+  gap: 10px;
+  padding: 2px 4px;
+}
+
+.result-standings li.me {
+  font-weight: 800;
+  color: var(--strawberry);
+}
+
+.result-standings li span:first-child {
+  width: 26px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.result-standings li span:last-child {
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.8;
+}
+
+@media (max-width: 720px) {
+  .hud-slot {
+    width: 56px;
+    height: 56px;
+  }
+  .hud-slot-icon {
+    width: 34px;
+    height: 34px;
+  }
+}

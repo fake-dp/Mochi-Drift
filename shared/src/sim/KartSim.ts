@@ -1,5 +1,6 @@
 import { statToMultiplier, type CharacterDef } from '../data/characters';
 import { KART_TUNING, boostDurationForLevel, driftLevelFor, type DriftLevel } from '../data/kart';
+import { ITEM_RULES } from '../data/items';
 
 /**
  * 아케이드 카트 주행 모델 (기획서 §5.1~5.2).
@@ -27,7 +28,14 @@ export interface KartEvents {
   driftEnded: DriftLevel | null;
   instantBoost: boolean;
   boostStarted: boolean;
+  /** 이번 스텝에 맞은 공격 종류 */
+  hit: HitKind | null;
+  /** 보호막이 공격을 막고 터졌다 */
+  shieldPopped: boolean;
 }
+
+/** 피격 종류: 울음(감속+조향 흔들림) / 냠냠(정지) */
+export type HitKind = 'cry' | 'eat';
 
 export class KartSim {
   x = 0;
@@ -61,7 +69,31 @@ export class KartSim {
   velX = 0;
   velZ = 0;
 
-  readonly events: KartEvents = { driftStarted: false, driftEnded: null, instantBoost: false, boostStarted: false };
+  // --- 상태 효과 (아이템 피격 등) ---
+  /** 울음: 감속 + 조향 흔들림 */
+  cryTimer = 0;
+  /** 냠냠(정지): 조작 불가, 속도 0 */
+  stunTimer = 0;
+  /** 피격 무적 */
+  invulnTimer = 0;
+  /** 비눗방울 보호막 남은 시간 */
+  shieldTimer = 0;
+  /** 외부 밀침 속도 (보호막 터짐·충돌 연출). 빠르게 감쇠 */
+  pushX = 0;
+  pushZ = 0;
+  /** 외부 속도 배율 (봇 난이도·러버밴딩). 플레이어는 1 */
+  externalSpeedMult = 1;
+  /** 상태 효과 연출용 누적 시간 */
+  private effectTime = 0;
+
+  readonly events: KartEvents = {
+    driftStarted: false,
+    driftEnded: null,
+    instantBoost: false,
+    boostStarted: false,
+    hit: null,
+    shieldPopped: false,
+  };
 
   private readonly speedMult: number;
   private readonly accelMult: number;
@@ -77,14 +109,72 @@ export class KartSim {
   }
 
   get maxSpeed(): number {
-    let max = KART_TUNING.baseMaxSpeed * this.speedMult;
+    let max = KART_TUNING.baseMaxSpeed * this.speedMult * this.externalSpeedMult;
     if (this.boostTimer > 0) max *= KART_TUNING.boostSpeedMult;
     if (this.offTrack) max *= KART_TUNING.offTrackSpeedMult;
+    if (this.cryTimer > 0) max *= ITEM_RULES.crySpeedMult;
     return max;
   }
 
   get boosting(): boolean {
     return this.boostTimer > 0;
+  }
+
+  get crying(): boolean {
+    return this.cryTimer > 0;
+  }
+
+  get stunned(): boolean {
+    return this.stunTimer > 0;
+  }
+
+  get shielded(): boolean {
+    return this.shieldTimer > 0;
+  }
+
+  get invulnerable(): boolean {
+    return this.invulnTimer > 0;
+  }
+
+  /** 비눗방울 보호막 켜기 */
+  activateShield(duration: number): void {
+    this.shieldTimer = duration;
+  }
+
+  /**
+   * 공격 피격. 무적이면 무시, 보호막이 있으면 막고 터뜨린다.
+   * @returns 효과가 실제로 적용됐는지
+   */
+  applyHit(kind: HitKind, duration: number): boolean {
+    if (this.invulnTimer > 0) return false;
+    if (this.shieldTimer > 0) {
+      this.shieldTimer = 0;
+      this.invulnTimer = ITEM_RULES.invulnAfterHitSec;
+      this.events.shieldPopped = true;
+      return false;
+    }
+    this.events.hit = kind;
+    this.invulnTimer = duration + ITEM_RULES.invulnAfterHitSec;
+    if (kind === 'cry') {
+      this.cryTimer = duration;
+    } else {
+      this.stunTimer = duration;
+      this.speed = 0;
+      this.boostTimer = 0;
+    }
+    // 맞으면 드리프트는 끊긴다 (충전은 잃음)
+    if (this.drifting) {
+      this.drifting = false;
+      this.driftCharge = 0;
+      this.driftLevel = 0;
+    }
+    return true;
+  }
+
+  /** 외부 밀침 (보호막 터짐 등) */
+  push(vx: number, vz: number): void {
+    this.pushX += vx;
+    this.pushZ += vz;
   }
 
   /** 위치·방향을 지정하고 주행 상태를 초기화 (스폰·리스폰) */
@@ -104,6 +194,11 @@ export class KartSim {
     this.velZ = 0;
     this.dirX = Math.sin(heading);
     this.dirZ = Math.cos(heading);
+    this.cryTimer = 0;
+    this.stunTimer = 0;
+    this.invulnTimer = 0;
+    this.pushX = 0;
+    this.pushZ = 0;
   }
 
   /** 외부에서 부스트 부여 (출발 부스터, 아이템) */
@@ -121,11 +216,28 @@ export class KartSim {
     ev.driftEnded = null;
     ev.instantBoost = false;
     ev.boostStarted = false;
+    ev.hit = null;
+    ev.shieldPopped = false;
 
     const T = KART_TUNING;
-    const throttle = this.controlEnabled ? clamp(input.throttle, -1, 1) : 0;
-    const steer = this.controlEnabled ? clamp(input.steer, -1, 1) : 0;
-    const driftHeld = this.controlEnabled && input.drift;
+    this.effectTime += dt;
+    // --- 상태 효과 타이머 ---
+    if (this.cryTimer > 0) this.cryTimer = Math.max(0, this.cryTimer - dt);
+    if (this.stunTimer > 0) this.stunTimer = Math.max(0, this.stunTimer - dt);
+    if (this.invulnTimer > 0) this.invulnTimer = Math.max(0, this.invulnTimer - dt);
+    if (this.shieldTimer > 0) this.shieldTimer = Math.max(0, this.shieldTimer - dt);
+    const pushDecay = Math.exp(-6 * dt);
+    this.pushX *= pushDecay;
+    this.pushZ *= pushDecay;
+    if (Math.abs(this.pushX) < 0.01) this.pushX = 0;
+    if (Math.abs(this.pushZ) < 0.01) this.pushZ = 0;
+
+    const canControl = this.controlEnabled && this.stunTimer <= 0;
+    const throttle = canControl ? clamp(input.throttle, -1, 1) : 0;
+    let steer = canControl ? clamp(input.steer, -1, 1) : 0;
+    // 울음: 조향이 흔들린다
+    if (this.cryTimer > 0 && canControl) steer = clamp(steer + Math.sin(this.effectTime * 9) * ITEM_RULES.cryWobble, -1, 1);
+    const driftHeld = canControl && input.drift;
     const absSpeed = Math.abs(this.speed);
 
     // --- 타이머 ---
@@ -191,7 +303,10 @@ export class KartSim {
 
     // --- 속도 ---
     const maxSpeed = this.maxSpeed;
-    if (throttle > 0) {
+    if (this.stunTimer > 0) {
+      // 냠냠: 그 자리에 멈춘다
+      this.speed = Math.max(0, this.speed - T.brakeDecel * 3 * dt);
+    } else if (throttle > 0) {
       const accel = this.boostTimer > 0 ? T.boostAccel : T.baseAccel * this.accelMult;
       if (this.speed < maxSpeed) this.speed = Math.min(maxSpeed, this.speed + accel * throttle * dt);
     } else if (throttle < 0) {
@@ -217,8 +332,8 @@ export class KartSim {
     const moveHeading = this.heading + this.slip;
     this.dirX = Math.sin(moveHeading);
     this.dirZ = Math.cos(moveHeading);
-    this.velX = this.dirX * this.speed;
-    this.velZ = this.dirZ * this.speed;
+    this.velX = this.dirX * this.speed + this.pushX;
+    this.velZ = this.dirZ * this.speed + this.pushZ;
   }
 
   /** 물리 엔진 없이 위치를 직접 적분한다 (테스트·서버 예측용). 클라이언트는 Rapier 결과를 쓴다 */
