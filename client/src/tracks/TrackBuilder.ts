@@ -119,6 +119,30 @@ export function buildTrack(data: TrackData, path: TrackPath, opts: { shadows: bo
   startMesh.rotation.z = Math.atan2(start.tx, start.tz);
   group.add(startMesh);
 
+  // --- 체크포인트 표식: 도로 양 끝의 작은 기둥 (출발선 제외) ---
+  if (data.checkpointCount > 1) {
+    const postGeom = new CylinderGeometry(0.22, 0.28, 1.6, 8);
+    postGeom.translate(0, 0.8, 0);
+    const posts = new InstancedMesh(postGeom, new MeshToonMaterial({ color: data.colors.curbA }), (data.checkpointCount - 1) * 2);
+    const dummy = new Object3D();
+    const pose = { x: 0, y: 0, z: 0, heading: 0 };
+    let k = 0;
+    for (let c = 1; c < data.checkpointCount; c++) {
+      path.poseAt((c * path.totalLength) / data.checkpointCount, pose);
+      const nx = Math.cos(pose.heading); // 좌측 법선 = (cos h, -sin h)
+      const nz = -Math.sin(pose.heading);
+      for (const side of [1, -1]) {
+        dummy.position.set(pose.x + nx * side * (halfW + 0.5), pose.y, pose.z + nz * side * (halfW + 0.5));
+        dummy.rotation.set(0, 0, 0);
+        dummy.scale.setScalar(1);
+        dummy.updateMatrix();
+        posts.setMatrixAt(k++, dummy.matrix);
+      }
+    }
+    posts.castShadow = opts.shadows;
+    group.add(posts);
+  }
+
   // --- 소품: 나무·꽃 (Instanced) ---
   addProps(group, data, path, halfW, opts);
 
