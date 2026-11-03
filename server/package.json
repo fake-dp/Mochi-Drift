@@ -1,0 +1,18 @@
+{
+  "name": "@mochi/server",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch src/index.ts",
+    "start": "tsx src/index.ts"
+  },
+  "dependencies": {
+    "@colyseus/core": "^0.18.10",
+    "@colyseus/schema": "^5.0.8",
+    "@colyseus/ws-transport": "^0.18.4"
+  },
+  "devDependencies": {
+    "tsx": "^4.23.15"
+  }
+}

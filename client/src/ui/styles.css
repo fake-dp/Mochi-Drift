@@ -1,0 +1,129 @@
+:root {
+  --cream: #fff6ea;
+  --peach: #ffcfa8;
+  --strawberry: #ff8aa6;
+  --matcha: #9fd39a;
+  --sky: #a9dcf5;
+  --plum: #6b4e7a;
+  --ink: #3b2f3f;
+  --panel: rgba(255, 246, 234, 0.92);
+  --font: 'Pretendard', 'Apple SD Gothic Neo', 'Noto Sans KR', 'Malgun Gothic', system-ui, sans-serif;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: var(--cream);
+  color: var(--ink);
+  font-family: var(--font);
+  touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+#app {
+  position: relative;
+  width: 100%;
+  height: 100%;
+}
+
+#game-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+#ui-root {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+#ui-root > * {
+  pointer-events: auto;
+}
+
+/* ---- 디버그 오버레이 (?debug) ---- */
+.debug-overlay {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  padding: 6px 10px;
+  border-radius: 10px;
+  background: rgba(59, 47, 63, 0.75);
+  color: #fff;
+  font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  white-space: pre;
+  pointer-events: none;
+}
+
+/* ---- 공통 패널 ---- */
+.panel {
+  position: absolute;
+  padding: 18px 24px;
+  border-radius: 24px;
+  background: var(--panel);
+  box-shadow: 0 10px 30px rgba(59, 47, 63, 0.18);
+}
+
+.panel-center {
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  text-align: center;
+}
+
+.title {
+  margin: 0 0 6px;
+  font-size: 40px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  color: var(--plum);
+}
+
+.subtitle {
+  margin: 0;
+  font-size: 15px;
+  opacity: 0.8;
+}
+
+.btn {
+  display: inline-block;
+  margin-top: 16px;
+  padding: 12px 28px;
+  min-width: 56px;
+  min-height: 56px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--strawberry);
+  color: #fff;
+  font: inherit;
+  font-size: 18px;
+  font-weight: 700;
+  cursor: pointer;
+  box-shadow: 0 6px 0 #d96c88;
+  transition: transform 0.08s ease, box-shadow 0.08s ease;
+}
+
+.btn:active {
+  transform: translateY(4px);
+  box-shadow: 0 2px 0 #d96c88;
+}
+
+.btn.secondary {
+  background: var(--sky);
+  color: var(--ink);
+  box-shadow: 0 6px 0 #7fb9d6;
+}
+
+.btn.secondary:active {
+  box-shadow: 0 2px 0 #7fb9d6;
+}

@@ -1,0 +1,11 @@
+{
+  "extends": "../tsconfig.base.json",
+  "compilerOptions": {
+    "baseUrl": "..",
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "types": ["node"],
+    "experimentalDecorators": true
+  },
+  "include": ["src"]
+}
