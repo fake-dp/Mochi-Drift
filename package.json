@@ -18,7 +18,8 @@
     "lint": "eslint .",
     "test": "vitest run",
     "test:watch": "vitest",
-    "smoke": "node scripts/smoke.mjs"
+    "smoke": "node scripts/smoke.mjs",
+    "smoke:online": "node scripts/smoke-online.mjs"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

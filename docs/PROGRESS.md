@@ -8,7 +8,7 @@
 |---|---|
 | `npm install` | 워크스페이스(client/server/shared) 의존성 설치 |
 | `npm run dev` | 클라이언트 실행 → http://localhost:5173 (`?debug` 로 FPS·드로우콜 오버레이, `?quality=low|mid|high` 로 품질 강제) |
-| `npm run dev:server` | Colyseus 서버 실행 → ws://localhost:2567, `GET /health` |
+| `npm run dev:server` | Colyseus 서버 실행 → ws://localhost:2567, `GET /` |
 | `npm run build` | 타입체크(shared/client/server) + 클라이언트 번들 |
 | `npm run lint` | ESLint |
 | `npm test` | Vitest (shared 로직 테스트) |
@@ -22,14 +22,14 @@
 - npm 워크스페이스로 `client/`(Vite + Three.js + Rapier), `server/`(Colyseus `@colyseus/core` + ws-transport), `shared/`(공용 타입·규칙 데이터) 구성. `@shared/*` 경로 별칭을 Vite·Vitest·tsc·tsx 모두에서 동일하게 사용.
 - TypeScript strict(+`noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`), ESLint(typescript-eslint), Vitest 설정.
 - 클라이언트: 고정 스텝 게임 루프(`GameLoop`), 품질 단계 자동 선택(`quality.ts`: 저/중/고 — 픽셀비율·그림자·파티클·시야거리), 렌더러·씬·조명(`Renderer.ts`, `World.ts`), `?debug` 오버레이(FPS·드로우콜·삼각형 수). 빈 씬에 바닥과 숨 쉬는 찹쌀떡 하나.
-- 서버: `RaceRoom` 뼈대(입장/퇴장, 20Hz 틱 자리), `/health` 엔드포인트.
+- 서버: `RaceRoom` 뼈대(입장/퇴장, 20Hz 틱 자리), `/matchmake/race` 엔드포인트.
 - shared: 캐릭터 8명 능력치 데이터(`data/characters.ts`) + 능력치→배율 변환(±8%), 네트워크 상수. 테스트 5개.
 - 기획서 수정: 누룽 능력치 합계가 16이라(다른 캐릭터 15) 무게 3→2로 조정 (§3 표).
 - 스모크 스크립트 `scripts/smoke.mjs`: preview 서버를 띄워 헤드리스 브라우저로 접속, 콘솔 오류 없음·드로우콜 1~150 확인·스크린샷 저장.
 
 ### 확인 방법
 1. `npm install && npm run dev` → 브라우저에서 http://localhost:5173/?debug : 연두 바닥 위 하얀 찹쌀떡이 숨 쉬고, 좌상단에 FPS/드로우콜 표시.
-2. `npm run dev:server` → `curl localhost:2567/health` 가 `{"ok":true,...}` 응답.
+2. `npm run dev:server` → `curl localhost:2567/` 가 `{"ok":true,...}` 응답.
 3. `npm run build && npm test && npm run lint` 모두 통과.
 4. `npm run smoke` → `[smoke] boot ok { drawCalls: 3, ... }` 출력, `scripts/out/smoke-boot.png` 생성.
 
@@ -154,3 +154,34 @@
 ### 메모 (정직하게)
 - **실제 휴대폰 30fps 측정은 이 환경에서 할 수 없었다.** 헤드리스 소프트웨어 렌더링은 기준이 되지 못한다. 대신 지표로 확인한 것: 저품질에서 4대 레이스 드로우콜 24·삼각형 2.5만, 8대 레이스 드로우콜 ≤ 66·삼각형 약 6.5만, 픽셀 비율 1, 그림자 없음. 중급기 기준 여유 있는 수치이지만 실기기 확인이 필요하며, 품질 자동 조절이 안전망 역할을 한다.
 - Rapier 청크 자체(gzip 1.67 MB)는 더 줄이려면 `@dimforge/rapier3d`(별도 .wasm, 약 절반) 전환이 필요하다. 기획서 §13 결정 대기 항목 유지.
+
+---
+
+## M6 — 멀티플레이 (방 코드·빠른 매칭·8인·봇 채우기) (완료)
+
+### 한 일
+- **아이템 판정 분리 `shared/src/sim/ItemWorld.ts`**: 상자(카트별 쿨다운)·룰렛·슬롯·투사체 이동·적중·보호막 터짐을 Three.js 없이 순수 로직으로. 1인 모드는 클라이언트가, 멀티는 **서버가 같은 코드로 판정**(기획서 §10.3). 클라이언트 `ItemSystem` 은 렌더링 + `KartSim` 효과 적용 래퍼(`authoritative=false` 면 서버 이벤트 미러링). 테스트 6개.
+- **메시지 정의 `shared/src/net/messages.ts`**: 방 이름·최대 8명·방 코드(혼동 글자 제외 4자)·클라이언트→서버(`state` 20Hz, `bots`, `use`, `botUse`, `ready`, `config`, `fillBots`, `clearBots`, `start`, `next`)·서버→클라이언트 이벤트(`item`, `lap`, `finish`, `raceEnd`). **위치 검증 `validate.ts`**: 속도 상한×1.35 + 여유로 순간이동 거부(리스폰은 `teleport` 플래그). 테스트 5개.
+- **서버 `server/src/rooms/RaceRoom.ts`** (Colyseus 0.18): 스키마 상태(플레이어 위치·상태 플래그·랩·순위·슬롯, 방 phase·코드·방장·트랙·규칙·랩·카운트다운 시각·서버 시각). 20Hz 틱에서 `LapTracker`·`computeRanking`·`ItemWorld` 로 랩·순위·아이템을 판정하고 상태 효과 타이머(울음·정지·무적·보호막)를 서버가 관리. 완주 판정·결과(`raceEnd`), 사람이 모두 완주하거나 첫 완주 후 45초면 종료. **방 코드 방**은 클라이언트가 코드를 만들어 `create` 하고 `filterBy(['quick','code'])` 로 같은 코드만 `join`, **빠른 매칭**은 `joinOrCreate({quick:true})`. **봇 채우기**는 방장이 요청하면 8명까지 봇 엔트리를 만들고, 봇은 방장 클라이언트가 조종해 `bots` 로 전송(판정은 서버). 끊김: 로비면 즉시 퇴장, 레이스 중이면 30초 재접속 허용 후 실패 시 봇으로 대체(기획서 §6.3). 방장이 나가면 다음 사람에게 승계, 봇 소유권 이전. 결과 후 방장 "다음 판" → 같은 방 로비.
+- **클라이언트**: `net/NetClient.ts`(SDK 래퍼: 방 만들기/코드 입장/빠른 매칭, 이벤트 구독, 서버 주소 `?server=` 또는 같은 호스트 2567), `game/RemoteKart.ts`(100ms 지연 보간 + 150ms 외삽, 상태 플래그 반영), `game/OnlineRace.ts`(내 카트 로컬 물리 + 20Hz 전송, 방장 봇 로컬 조종, 원격 보간, 서버 시계 EMA 보정으로 카운트다운 동기화, 서버 순위·랩·아이템 이벤트 반영, 출발 부스터는 로컬 판정), 화면 `MultiplayerScreen`(닉네임·방 만들기·코드 입장·빠른 매칭)·`LobbyScreen`(코드·참가자·준비·방장 설정: 트랙/규칙 아이템전·스피드전/랩/봇 채우기/시작)·`OnlineResultScreen`(순위표, 방장 다음 판, 나가기). 메뉴 "멀티플레이" 활성화, `?multi` 바로가기, 닉네임 저장.
+- 서버 설정 수정: `useDefineForClassFields: false`(Colyseus 데코레이터와 ES2022 클래스 필드 충돌), 자체 http 핸들러 제거(Colyseus 라우트와 응답 충돌).
+- **스모크 `npm run smoke:online`** (`scripts/smoke-online.mjs`): 서버 + 브라우저 창 3개(방장·손님 2) + 봇 5 = 8인. 방 생성·코드 입장·잘못된 코드 실패·봇 채우기·랩 설정·시작 → 전원 레이스(방장 봇 5·원격 2, 손님 원격 7) → 손님이 보는 방장 위치 오차 측정 → 모든 창의 결과 순위표 일치 → 다음 판 로비 복귀 → 빠른 매칭 2명 같은 방.
+
+### 확인 방법
+1. 터미널 1: `npm run dev:server` (ws://localhost:2567). 터미널 2: `npm run dev`. 브라우저 창 여러 개로 http://localhost:5173/ → 메뉴 → 멀티플레이 → 한 창은 "방 만들기", 다른 창들은 코드로 입장 → 준비 → 방장이 "봇으로 채우기"·"시작!". 다른 창의 카트가 보간되어 움직이고, 랩·순위·아이템 적중은 서버가 결정한다. 끝나면 모든 창에 같은 순위표, 방장 "다음 판".
+2. 다른 기기에서 접속하려면 `?server=ws://<서버IP>:2567`.
+3. `npm run build && npm test && npm run lint` 통과 (테스트 74개).
+4. `npm run build && npm run smoke:online` — 아래 "스모크 결과".
+
+### 메모
+- 카트끼리의 물리 충돌은 각 클라이언트 로컬에서만 일어난다(원격 카트는 물리 바디 없음). 서로 밀치는 느낌은 M8 연출/후속에서 보강.
+- 서버 시계 보정은 `serverTime` 스키마 필드 기반(EMA)이라 반 RTT 오차가 있다. 헤드리스 측정 오프셋 −40~−80ms.
+- 재접속 UI(클라이언트가 토큰으로 다시 붙기)는 미구현. 서버는 30초 유예 후 봇 대체까지 구현.
+
+### 스모크 결과 (`npm run smoke:online`)
+- 방 코드 생성(4자) → 손님 2명 코드 입장·준비, 잘못된 코드는 "그 코드의 방을 찾지 못했어요".
+- 봇 채우기로 8/8, 랩 1 설정 후 시작 → 방장 창: 로컬 봇 5·원격 2, 손님 창: 원격 7. 방장 상태 전송 20Hz(완주까지 약 1,500회), 서버 이벤트 160여 개, 서버 판정 아이템 적중 6회.
+- 손님 창에서 본 방장 카트 위치 오차 3.8~4.5 m(100 ms 지연 보간, 약 30 m/s 주행 기준 예상 범위).
+- 세 창 모두 같은 8명 순위표(완주 시간/미완주), 방장 "다음 판" → 세 창 모두 로비 복귀, 빠른 매칭 2명이 같은 roomId.
+- 다른 스모크와 동시에 돌리면 헤드리스 부하로 입장 대기(20초)를 넘길 수 있다. 단독 실행 기준 통과.
+- 회귀: `smoke bots`·`touch`·`race` 통과(아이템 판정 분리 후 1인 모드 동작 동일).

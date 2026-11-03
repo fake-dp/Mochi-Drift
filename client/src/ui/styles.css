@@ -1459,3 +1459,192 @@ body {
   font-size: 14px;
   white-space: nowrap;
 }
+
+/* ---- 멀티플레이 ---- */
+.multi {
+  min-width: 360px;
+}
+
+.field {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 6px 0 12px;
+  font-size: 14px;
+}
+
+.field input,
+.multi-code {
+  flex: 1;
+  padding: 10px 12px;
+  border: 2px solid rgba(107, 78, 122, 0.25);
+  border-radius: 12px;
+  background: #fff;
+  font: inherit;
+  font-size: 16px;
+}
+
+.multi-actions,
+.multi-join {
+  display: flex;
+  gap: 10px;
+  justify-content: center;
+  align-items: center;
+  margin-top: 4px;
+}
+
+.multi-code {
+  flex: 0 0 120px;
+  text-align: center;
+  font-weight: 800;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+}
+
+.multi-status {
+  min-height: 20px;
+  margin: 10px 0 0;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--plum);
+}
+
+.multi-status.error {
+  color: #c0392b;
+}
+
+.multi-server {
+  margin: 4px 0 0;
+  font-size: 11px;
+  opacity: 0.5;
+}
+
+.lobby {
+  min-width: 420px;
+  max-width: 560px;
+  text-align: left;
+}
+
+.lobby-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-end;
+}
+
+.lobby-code {
+  font-size: 40px;
+  font-weight: 900;
+  letter-spacing: 0.12em;
+  color: var(--strawberry);
+}
+
+.lobby-count {
+  font-weight: 800;
+  color: var(--plum);
+}
+
+.lobby-players {
+  list-style: none;
+  margin: 10px 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+
+.lobby-players li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: 12px;
+  background: rgba(107, 78, 122, 0.06);
+  font-size: 13px;
+}
+
+.lobby-players li.me {
+  background: #ffe4ec;
+}
+
+.lobby-name {
+  font-weight: 800;
+}
+
+.lobby-char {
+  opacity: 0.6;
+  font-size: 12px;
+}
+
+.lobby-tags {
+  margin-left: auto;
+  display: flex;
+  gap: 4px;
+}
+
+.lobby-tags i {
+  font-style: normal;
+  font-size: 10px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--plum);
+  color: #fff;
+}
+
+.lobby-config {
+  display: flex;
+  gap: 12px;
+  flex-wrap: wrap;
+  font-size: 13px;
+  margin: 8px 0;
+}
+
+.lobby-config select {
+  margin-left: 4px;
+  padding: 6px 8px;
+  border-radius: 10px;
+  border: 2px solid rgba(107, 78, 122, 0.25);
+  font: inherit;
+  font-size: 13px;
+}
+
+.lobby-buttons {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  flex-wrap: wrap;
+  margin-top: 6px;
+}
+
+.lobby-wait {
+  font-size: 12px;
+  opacity: 0.7;
+}
+
+.lobby-standings {
+  max-height: 120px;
+}
+
+.net-banner {
+  position: absolute;
+  top: 14px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 8px 18px;
+  border-radius: 999px;
+  background: var(--panel);
+  color: var(--plum);
+  font-size: 14px;
+  font-weight: 800;
+  box-shadow: 0 6px 18px rgba(59, 47, 63, 0.15);
+}
+
+@media (max-width: 720px) {
+  .multi,
+  .lobby {
+    min-width: 0;
+    width: 100%;
+  }
+  .lobby-players {
+    grid-template-columns: 1fr;
+  }
+}

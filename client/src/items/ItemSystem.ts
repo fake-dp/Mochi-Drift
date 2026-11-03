@@ -3,19 +3,33 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { ITEM_RULES, type ItemId } from '@shared/data/items';
 import { ItemWorld, type ItemActor, type ItemWorldEvent, type ProjectileSpawn, type ProjectileState, type BoxPos, type Inventory } from '@shared/sim/ItemWorld';
 import type { TrackPath } from '@shared/track';
-import type { PlayerKart } from '../game/PlayerKart';
+import type { CharacterDef } from '@shared/data/characters';
+import type { KartSim } from '@shared/sim/KartSim';
 import { ItemBoxes } from './ItemBoxes';
+
+/** 아이템 시스템이 다루는 카트 (로컬 ItemKart·원격 RemoteKart 공통) */
+export interface ItemKart {
+  netId: string;
+  name: string;
+  sim: KartSim;
+  character: CharacterDef;
+  isPlayer: boolean;
+  respawnTimer: number;
+  pathIndex: number;
+}
 
 export type { Inventory } from '@shared/sim/ItemWorld';
 
 /** Race·Tutorial 이 쓰는 이벤트 (카트 객체 참조로 변환) */
 export interface ItemEvent {
   type: 'pickup' | 'use' | 'hit' | 'shield-pop' | 'eat' | 'target-hit' | 'projectile-gone';
-  kart: PlayerKart;
+  kart: ItemKart;
   item?: ItemId;
-  by?: PlayerKart;
+  by?: ItemKart;
   targetId?: number;
 }
+
+export type { ItemKart as ItemKartLike };
 
 /**
  * 아이템 시스템 (클라이언트): 판정은 shared `ItemWorld`, 여기서는 렌더링 + KartSim 효과 적용.
@@ -27,7 +41,7 @@ export class ItemSystem {
   readonly boxes: ItemBoxes;
   readonly world: ItemWorld;
   readonly events: ItemEvent[] = [];
-  private readonly karts = new Map<string, PlayerKart>();
+  private readonly karts = new Map<string, ItemKart>();
   private readonly actors = new Map<string, ItemActor>();
   private readonly projectileMeshes = new Map<number, Mesh>();
   private readonly meshPool: Mesh[] = [];
@@ -58,7 +72,7 @@ export class ItemSystem {
     this.lureGeom.scale(1.2, 0.7, 1.2);
   }
 
-  register(kart: PlayerKart): void {
+  register(kart: ItemKart): void {
     this.karts.set(kart.netId, kart);
     this.world.register(kart.netId);
     this.actors.set(kart.netId, {
@@ -76,19 +90,19 @@ export class ItemSystem {
     });
   }
 
-  inventory(kart: PlayerKart): Inventory {
+  inventory(kart: ItemKart): Inventory {
     return this.world.inventory(kart.netId);
   }
 
-  heldItem(kart: PlayerKart): ItemId | null {
+  heldItem(kart: ItemKart): ItemId | null {
     return this.world.heldItem(kart.netId);
   }
 
-  grant(kart: PlayerKart, item: ItemId): boolean {
+  grant(kart: ItemKart, item: ItemId): boolean {
     return this.world.grant(kart.netId, item);
   }
 
-  private actorOf(kart: PlayerKart): ItemActor {
+  private actorOf(kart: ItemKart): ItemActor {
     const a = this.actors.get(kart.netId)!;
     a.x = kart.sim.x;
     a.y = kart.sim.y;
@@ -103,13 +117,13 @@ export class ItemSystem {
   }
 
   /** 상자 획득 시도 (1인 모드) */
-  tryPickup(kart: PlayerKart, rank: number, total: number): void {
+  tryPickup(kart: ItemKart, rank: number, total: number): void {
     if (!this.authoritative) return;
     this.world.tryPickup(this.actorOf(kart), rank, total);
   }
 
   /** 첫 슬롯 아이템 사용 (1인 모드). 멀티에서는 서버에 요청해야 하므로 false */
-  use(kart: PlayerKart, rank: number, total: number): boolean {
+  use(kart: ItemKart, rank: number, total: number): boolean {
     if (!this.authoritative) return false;
     return this.world.use(this.actorOf(kart), rank, total) !== null;
   }
@@ -153,11 +167,11 @@ export class ItemSystem {
   }
 
   /** 슬롯을 서버 상태에 맞춘다 (멀티, 자기 카트) */
-  setSlots(kart: PlayerKart, slots: Array<ItemId | null>, rouletteTimer: number): void {
+  setSlots(kart: ItemKart, slots: Array<ItemId | null>, rouletteTimer: number): void {
     this.world.setSlots(kart.netId, slots, rouletteTimer);
   }
 
-  update(dt: number, karts: readonly PlayerKart[]): void {
+  update(dt: number, karts: readonly ItemKart[]): void {
     this.boxes.update(dt);
     const actors = karts.map((k) => this.actorOf(k));
     this.world.update(dt, actors, this.authoritative);

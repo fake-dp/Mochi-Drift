@@ -4,8 +4,13 @@
     "baseUrl": "..",
     "module": "ESNext",
     "moduleResolution": "bundler",
-    "types": ["node"],
-    "experimentalDecorators": true
+    "types": [
+      "node"
+    ],
+    "experimentalDecorators": true,
+    "useDefineForClassFields": false
   },
-  "include": ["src"]
+  "include": [
+    "src"
+  ]
 }

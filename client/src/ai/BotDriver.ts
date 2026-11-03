@@ -4,6 +4,12 @@ import type { TrackPath } from '@shared/track';
 import type { PlayerKart } from '../game/PlayerKart';
 import type { ItemSystem } from '../items/ItemSystem';
 import { Autopilot } from './Autopilot';
+import type { KartSim } from '@shared/sim/KartSim';
+
+/** 회피·아이템 판단에 필요한 최소 정보 (로컬·원격 카트 공통) */
+export interface NearbyKart {
+  sim: KartSim;
+}
 
 /**
  * 봇 한 대의 두뇌: 자동 조향 + 난이도 보정 + 러버밴딩 + 간단한 회피 + 아이템 사용.
@@ -14,6 +20,8 @@ export class BotDriver {
   readonly autopilot: Autopilot;
   private itemHoldTime = 0;
   private avoidTimer = 0;
+  /** 멀티: 아이템 사용을 서버에 요청하는 경로 (없으면 로컬 ItemSystem) */
+  useHandler: ((kart: PlayerKart) => void) | null = null;
   private readonly rand: () => number;
 
   constructor(
@@ -32,7 +40,7 @@ export class BotDriver {
    * @param playerRaceDist 플레이어의 레이스 거리 (랩×길이 + 진행도). 러버밴딩용
    * @param myRaceDist 이 봇의 레이스 거리
    */
-  compute(dt: number, karts: readonly PlayerKart[], myRaceDist: number, playerRaceDist: number, items: ItemSystem | null, rank: number, total: number): KartInput {
+  compute(dt: number, karts: readonly NearbyKart[], myRaceDist: number, playerRaceDist: number, items: ItemSystem | null, rank: number, total: number): KartInput {
     const kart = this.kart;
     const sim = kart.sim;
 
@@ -48,7 +56,7 @@ export class BotDriver {
       const lx = fz; // 왼쪽
       const lz = -fx;
       for (const other of karts) {
-        if (other === kart) continue;
+        if (other.sim === sim) continue;
         const dx = other.sim.x - sim.x;
         const dz = other.sim.z - sim.z;
         const ahead = dx * fx + dz * fz;
@@ -67,7 +75,7 @@ export class BotDriver {
     return this.autopilot.compute(sim, kart.progress, dt);
   }
 
-  private decideItem(dt: number, karts: readonly PlayerKart[], items: ItemSystem, rank: number, total: number): void {
+  private decideItem(dt: number, karts: readonly NearbyKart[], items: ItemSystem, rank: number, total: number): void {
     const kart = this.kart;
     const held = items.heldItem(kart);
     if (!held) {
@@ -83,7 +91,7 @@ export class BotDriver {
     let aheadNear = false;
     let behindNear = false;
     for (const other of karts) {
-      if (other === kart) continue;
+      if (other.sim === sim) continue;
       const dx = other.sim.x - sim.x;
       const dz = other.sim.z - sim.z;
       const along = dx * fx + dz * fz;
@@ -111,7 +119,8 @@ export class BotDriver {
         use = impatient;
     }
     if (use) {
-      items.use(kart, rank, total);
+      if (this.useHandler) this.useHandler(kart);
+      else items.use(kart, rank, total);
       this.itemHoldTime = 0;
     }
   }

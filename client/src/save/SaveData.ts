@@ -19,6 +19,8 @@ export interface SaveState {
   lastCharacter: CharacterId;
   /** 터치 기기 기본값(자동 가속)을 한 번 적용했는지 */
   touchInit?: boolean;
+  /** 멀티플레이 닉네임 */
+  nickname?: string;
   settings: {
     autoAccelerate: boolean;
     screenShake: boolean;

@@ -25,10 +25,15 @@ import { SettingsScreen } from '../ui/screens/SettingsScreen';
 import type { Screen } from '../ui/screens/Screen';
 import { TouchControls, isTouchDevice } from '../ui/TouchControls';
 import { QualityController } from './QualityController';
+import { NetClient } from '../net/NetClient';
+import { OnlineRace } from './OnlineRace';
+import { MultiplayerScreen } from '../ui/screens/MultiplayerScreen';
+import { LobbyScreen } from '../ui/screens/LobbyScreen';
+import { OnlineResultScreen, type OnlineStanding } from '../ui/screens/OnlineResultScreen';
 
 const FIXED_DT = 1 / 60;
 
-export type GameScreen = 'title' | 'menu' | 'characters' | 'stages' | 'race' | 'tutorial' | 'result' | 'settings';
+export type GameScreen = 'title' | 'menu' | 'characters' | 'stages' | 'race' | 'tutorial' | 'result' | 'settings' | 'multiplayer' | 'lobby' | 'online';
 
 /**
  * 게임 최상위 오케스트레이터: 렌더러·루프·입력·저장을 소유하고 화면 흐름을 관리한다.
@@ -44,6 +49,13 @@ export class Game {
   readonly save = new SaveData();
   race: Race | null = null;
   tutorial: Tutorial | null = null;
+  online: OnlineRace | null = null;
+  net: NetClient | null = null;
+  /** 멀티 닉네임 (저장) */
+  nickname: string;
+  private lobby: LobbyScreen | null = null;
+  private lastStandings: OnlineStanding[] | null = null;
+  private netUnsub: Array<() => void> = [];
   screen: GameScreen = 'title';
   /** 현재 스테이지 (스테이지 레이스 중일 때) */
   stage: StageDef | null = null;
@@ -70,6 +82,7 @@ export class Game {
     const char = this.params.get('char') as CharacterId | null;
     this.characterId = char && CHARACTERS.some((c) => c.id === char) ? char : this.save.state.lastCharacter;
     this.autopilot = this.params.has('autopilot');
+    this.nickname = this.params.get('name') ?? this.save.state.nickname ?? '';
     this.input = new Input();
     this.isTouch = isTouchDevice();
     // 터치 기기 첫 실행: 자동 가속을 기본으로 켠다 (기획서 §4)
@@ -108,7 +121,8 @@ export class Game {
 
   async start(): Promise<void> {
     const p = this.params;
-    if (p.has('race')) await this.startQuickRace();
+    if (p.has('multi')) this.showMultiplayer();
+    else if (p.has('race')) await this.startQuickRace();
     else if (p.has('stage')) await this.startStage(Number(p.get('stage')));
     else if (p.has('tutorial')) await this.startTutorial();
     else this.showTitle();
@@ -168,6 +182,7 @@ export class Game {
         onTutorial: () => void this.startTutorial(),
         onSolo: () => this.showCharacterSelect(() => this.showStageSelect()),
         onQuickRace: () => this.showCharacterSelect(() => void this.startQuickRace()),
+        onMultiplayer: () => this.showCharacterSelect(() => this.showMultiplayer()),
         onSettings: () => this.showSettings(),
         onReset: () => {
           this.save.reset();
@@ -221,9 +236,166 @@ export class Game {
     this.tutorial = null;
     this.race?.dispose();
     this.race = null;
+    this.online?.dispose();
+    this.online = null;
     this.stage = null;
     this.hint.setVisible(false);
     this.touch?.setVisible(false);
+  }
+
+  // ---------------------------------------------------------------- 멀티플레이
+
+  showMultiplayer(): void {
+    this.teardownPlay();
+    this.ensureShowcase();
+    this.clearScreen();
+    this.screen = 'multiplayer';
+    const net = this.net ?? new NetClient();
+    this.net = net;
+    const screen = new MultiplayerScreen(this.uiRoot, this.nickname, net.url, {
+      onCreate: (name) => void this.connect(screen, name, () => net.createRoom(name, this.characterId).then(() => undefined)),
+      onJoin: (name, code) => void this.connect(screen, name, () => net.joinByCode(code, name, this.characterId)),
+      onQuick: (name) => void this.connect(screen, name, () => net.quickMatch(name, this.characterId)),
+      onBack: () => this.showMenu(),
+    });
+    this.current = screen;
+  }
+
+  private async connect(screen: MultiplayerScreen, name: string, action: () => Promise<void>): Promise<void> {
+    if (!this.net) return;
+    this.nickname = name;
+    this.save.state.nickname = name;
+    this.save.save();
+    screen.setBusy(true);
+    screen.setStatus('서버에 연결하는 중…');
+    try {
+      await action();
+      await this.net.waitForState();
+      this.subscribeNet();
+      this.showLobby();
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      screen.setBusy(false);
+      screen.setStatus(/no rooms|not found|4212|locked|full/i.test(msg) ? '그 코드의 방을 찾지 못했어요' : `연결 실패: ${msg}`, true);
+    }
+  }
+
+  private subscribeNet(): void {
+    const net = this.net;
+    if (!net) return;
+    for (const u of this.netUnsub) u();
+    this.netUnsub = [
+      net.onLeave(() => {
+        // 서버가 끊었거나 방이 사라짐
+        if (this.screen === 'lobby' || this.screen === 'online' || this.screen === 'result') {
+          this.teardownPlay();
+          this.showMultiplayer();
+          (this.current as MultiplayerScreen | null)?.setStatus('연결이 끊겼어요', true);
+        }
+      }),
+    ];
+  }
+
+  showLobby(): void {
+    const net = this.net;
+    if (!net?.state) return this.showMultiplayer();
+    this.teardownPlay();
+    this.ensureShowcase();
+    this.clearScreen();
+    this.screen = 'lobby';
+    this.lobby = new LobbyScreen(this.uiRoot, {
+      onReady: (ready) => net.send('ready', { ready }),
+      onConfig: (cfg) => net.send('config', cfg),
+      onFillBots: () => net.send('fillBots', {}),
+      onClearBots: () => net.send('clearBots', {}),
+      onStart: () => net.send('start', {}),
+      onLeave: () => void this.leaveOnline(),
+    });
+    this.current = this.lobby;
+    this.renderLobby();
+  }
+
+  private renderLobby(): void {
+    const net = this.net;
+    const st = net?.state;
+    if (!net || !st || !this.lobby) return;
+    const players = net.players();
+    this.lobby.render({
+      code: st.code,
+      myId: net.sessionId,
+      hostId: st.hostId,
+      trackId: st.trackId,
+      rules: st.rules,
+      laps: st.laps,
+      players,
+      ...(this.lastStandings ? { lastStandings: this.lastStandings.map((s) => ({ name: s.name, rank: s.rank, time: s.time, isMe: s.isMe })) } : {}),
+    });
+  }
+
+  async leaveOnline(): Promise<void> {
+    await this.net?.leave();
+    this.lastStandings = null;
+    this.showMultiplayer();
+  }
+
+  private async startOnlineRace(): Promise<void> {
+    const net = this.net;
+    if (!net?.state || this.busy) return;
+    this.busy = true;
+    try {
+      this.teardownPlay();
+      this.dropShowcase();
+      this.clearScreen();
+      this.lobby = null;
+      this.screen = 'online';
+      this.lastStandings = null;
+      const me = net.me();
+      const character = getCharacter(me?.characterId ?? this.characterId);
+      const online = await OnlineRace.create(this.world, this.uiRoot, this.quality, net, {
+        character,
+        autopilot: this.autopilot,
+        steerAssist: this.save.state.settings.steerAssist,
+        screenShake: this.save.state.settings.screenShake,
+        onRaceEnd: (standings) => this.onOnlineRaceEnd(standings),
+      });
+      this.online = online;
+      this.showPlayControls();
+    } finally {
+      this.busy = false;
+    }
+  }
+
+  private onOnlineRaceEnd(standings: Array<{ id: string; rank: number; time: number | null }>): void {
+    const net = this.net;
+    if (!net) return;
+    const rows: OnlineStanding[] = standings.map((s) => {
+      const p = net.state?.players.get(s.id);
+      return { id: s.id, name: p?.name ?? s.id, rank: s.rank, time: s.time, isMe: s.id === net.sessionId, isBot: p?.isBot ?? false };
+    });
+    this.lastStandings = rows;
+    this.screen = 'result';
+    this.hint.setVisible(false);
+    this.touch?.setVisible(false);
+    this.clearScreen();
+    this.current = new OnlineResultScreen(this.uiRoot, rows, net.isHost, {
+      onNext: () => net.send('next', {}),
+      onLeave: () => void this.leaveOnline(),
+    });
+  }
+
+  /** 매 스텝: 서버 phase 에 따라 로비 ↔ 레이스 전환 */
+  private pollNet(): void {
+    const st = this.net?.state;
+    if (!st) return;
+    if (this.screen === 'lobby') {
+      this.renderLobby();
+      if (st.phase === 'countdown' || st.phase === 'racing') void this.startOnlineRace();
+    } else if (this.screen === 'result' && this.online && st.phase === 'lobby') {
+      this.showLobby();
+    } else if (this.screen === 'online' && st.phase === 'lobby') {
+      // 레이스 중 방장이 떠나 방이 로비로 돌아간 경우
+      this.showLobby();
+    }
   }
 
   private showPlayControls(): void {
@@ -402,8 +574,14 @@ export class Game {
 
   private update(dt: number): void {
     const inp = this.input.sample();
+    if (this.net) this.pollNet();
     if (this.tutorial) {
       this.tutorial.update(dt, inp);
+      return;
+    }
+    if (this.online) {
+      this.online.autopilot = this.autopilot;
+      this.online.update(dt, inp);
       return;
     }
     const race = this.race;
@@ -421,7 +599,7 @@ export class Game {
 
   private render(alpha: number, frameDt: number): void {
     // 레이스 중에만 FPS 를 재서 품질을 조절 (메뉴는 가볍다)
-    if (this.race || this.tutorial) this.qualityCtl.update(frameDt);
+    if (this.race || this.tutorial || this.online) this.qualityCtl.update(frameDt);
     const q = `quality ${this.quality.level}${this.qualityCtl.auto ? ' (auto' + (this.qualityCtl.lastFps ? ` ${this.qualityCtl.lastFps.toFixed(0)}fps` : '') + ')' : ''}${this.isTouch ? ' touch' : ''}`;
     if (this.tutorial) {
       this.tutorial.render(alpha, frameDt);
@@ -429,6 +607,9 @@ export class Game {
     } else if (this.race) {
       this.race.render(alpha, frameDt);
       this.debug?.setExtra(`${q}\n${this.race.debugText()}`);
+    } else if (this.online) {
+      this.online.render(alpha, frameDt);
+      this.debug?.setExtra(`${q}\n${this.online.debugText()}`);
     } else {
       this.debug?.setExtra(`${q}\nscreen ${this.screen}`);
     }
@@ -446,10 +627,11 @@ export class Game {
   }
 
   get player() {
-    return this.activeRace?.player ?? null;
+    return this.online?.player ?? this.activeRace?.player ?? null;
   }
 
   get track() {
+    if (this.online) return { data: this.online.track, path: this.online.path };
     const r = this.activeRace;
     return r ? { data: r.options.track, path: r.path } : null;
   }

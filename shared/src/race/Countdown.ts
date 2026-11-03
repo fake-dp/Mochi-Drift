@@ -45,6 +45,11 @@ export class Countdown {
     return this.elapsed >= this.goTime;
   }
 
+  /** 서버 시계에 맞춰 경과 시간을 직접 맞춘다 (멀티). 이후 update(dt) 로 GO 전이를 감지한다 */
+  syncTo(elapsedSec: number): void {
+    this.elapsed = Math.max(0, elapsedSec);
+  }
+
   /** GO 이후 경과 시간 (레이스 타이머) */
   get raceTime(): number {
     return Math.max(0, this.elapsed - this.goTime);
