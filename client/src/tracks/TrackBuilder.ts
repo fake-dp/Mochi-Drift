@@ -38,6 +38,9 @@ const CURB_WIDTH = 0.9;
 const WALL_OFFSET = 1.0; // 도로 가장자리에서 벽 중심까지
 const WALL_THICKNESS = 0.6;
 const ROAD_LIFT = 0.02;
+/** 점프대 쐐기 길이·높이 (m). 발사 판정은 쐐기 시작점 */
+export const JUMP_RAMP_LENGTH = 5;
+export const JUMP_RAMP_HEIGHT = 0.9;
 
 /**
  * 트랙 데이터 + 경로 → Three.js 지오메트리와 콜라이더 메시.
@@ -64,6 +67,17 @@ export function buildTrack(data: TrackData, path: TrackPath, opts: { shadows: bo
   const roadMesh = new Mesh(road.geometry, new MeshToonMaterial({ color: data.colors.road }));
   roadMesh.receiveShadow = opts.shadows;
   group.add(roadMesh);
+
+  // --- 갓길(경사면): 도로가 바닥보다 높은 곳은 흙 비탈로 내려온다 ---
+  const elevated = path.samples.some((s) => Math.abs(s.y - data.groundY) > 0.3);
+  if (elevated) {
+    const slopeColor = new Color(data.colors.ground).lerp(new Color(data.colors.road), 0.35);
+    const shL = buildSlope(path, idx, halfW + WALL_OFFSET + 0.3, halfW + 9, data.groundY, slopeColor);
+    const shR = buildSlope(path, idx, -(halfW + WALL_OFFSET + 0.3), -(halfW + 9), data.groundY, slopeColor);
+    const shMesh = new Mesh(mergeGeometries([shL, shR]), new MeshToonMaterial({ vertexColors: true }));
+    shMesh.receiveShadow = opts.shadows;
+    group.add(shMesh);
+  }
 
   // --- 연석 (양쪽, 번갈아 색) ---
   const curbColors = [new Color(data.colors.curbA), new Color(data.colors.curbB)];
@@ -109,6 +123,14 @@ export function buildTrack(data: TrackData, path: TrackPath, opts: { shadows: bo
     wallMesh.instanceMatrix.needsUpdate = true;
     group.add(wallMesh);
     walls = buildWallCollider(path, idx, halfW + WALL_OFFSET - WALL_THICKNESS / 2, data.wallHeight);
+  }
+
+  // --- 점프대: 도로 폭 전체에 걸친 낮은 쐐기 (발사 판정은 Race 가 진행도로) ---
+  for (const pad of data.jumpPads ?? []) {
+    const geom = buildRamp(path, pad.at * path.totalLength, halfW - 0.6, JUMP_RAMP_LENGTH, JUMP_RAMP_HEIGHT);
+    const ramp = new Mesh(geom, new MeshToonMaterial({ color: data.colors.curbA }));
+    ramp.castShadow = opts.shadows;
+    group.add(ramp);
   }
 
   // --- 출발선 ---
@@ -203,6 +225,94 @@ function buildRibbon(path: TrackPath, idx: number[], offA: number, offB: number,
   if (colors) geometry.setAttribute('color', new BufferAttribute(colors, 3));
   geometry.setIndex(new BufferAttribute(indices, 1));
   return { geometry, collider: { vertices: positions, indices } };
+}
+
+/** 도로 가장자리(offA, 도로 높이)에서 바깥(offB, 바닥 높이)으로 내려가는 비탈 띠 */
+function buildSlope(path: TrackPath, idx: number[], offA: number, offB: number, groundY: number, color: Color): BufferGeometry {
+  const n = idx.length;
+  const positions = new Float32Array(n * 2 * 3);
+  const normals = new Float32Array(n * 2 * 3);
+  const colors = new Float32Array(n * 2 * 3);
+  const uvs = new Float32Array(n * 2 * 2);
+  for (let i = 0; i < n; i++) {
+    const s = path.samples[idx[i]!]!;
+    const base = i * 6;
+    positions[base] = s.x + s.nx * offA;
+    positions[base + 1] = s.y - 0.05;
+    positions[base + 2] = s.z + s.nz * offA;
+    positions[base + 3] = s.x + s.nx * offB;
+    positions[base + 4] = groundY - 0.05;
+    positions[base + 5] = s.z + s.nz * offB;
+    normals[base + 1] = 1;
+    normals[base + 4] = 1;
+    for (let k = 0; k < 2; k++) {
+      colors[base + k * 3] = color.r;
+      colors[base + k * 3 + 1] = color.g;
+      colors[base + k * 3 + 2] = color.b;
+    }
+  }
+  const indices = new Uint32Array(n * 6);
+  const outward = offA > 0; // 왼쪽 비탈이면 정점 순서를 뒤집어 위를 보게
+  for (let i = 0; i < n; i++) {
+    const a = i * 2;
+    const b = ((i + 1) % n) * 2;
+    const o = i * 6;
+    if (outward) {
+      indices[o] = a;
+      indices[o + 1] = a + 1;
+      indices[o + 2] = b;
+      indices[o + 3] = a + 1;
+      indices[o + 4] = b + 1;
+      indices[o + 5] = b;
+    } else {
+      indices[o] = a;
+      indices[o + 1] = b;
+      indices[o + 2] = a + 1;
+      indices[o + 3] = a + 1;
+      indices[o + 4] = b;
+      indices[o + 5] = b + 1;
+    }
+  }
+  const geometry = new BufferGeometry();
+  geometry.setAttribute('position', new BufferAttribute(positions, 3));
+  geometry.setAttribute('normal', new BufferAttribute(normals, 3));
+  geometry.setAttribute('color', new BufferAttribute(colors, 3));
+  geometry.setAttribute('uv', new BufferAttribute(uvs, 2));
+  geometry.setIndex(new BufferAttribute(indices, 1));
+  return geometry;
+}
+
+/** 점프대 쐐기: dist 에서 시작해 length 만큼 올라간다 */
+function buildRamp(path: TrackPath, dist: number, halfW: number, length: number, height: number): BufferGeometry {
+  const segs = 6;
+  const pose = { x: 0, y: 0, z: 0, heading: 0 };
+  const positions: number[] = [];
+  for (let i = 0; i <= segs; i++) {
+    const t = i / segs;
+    path.poseAt(dist + t * length, pose);
+    const nx = Math.cos(pose.heading);
+    const nz = -Math.sin(pose.heading);
+    const h = pose.y + ROAD_LIFT + 0.02 + height * t;
+    positions.push(pose.x + nx * halfW, h, pose.z + nz * halfW, pose.x - nx * halfW, h, pose.z - nz * halfW);
+  }
+  // 뒷면(수직) 두 점
+  const topL = positions.slice(-6, -3);
+  const topR = positions.slice(-3);
+  positions.push(topL[0]!, pose.y, topL[2]!, topR[0]!, pose.y, topR[2]!);
+  const indices: number[] = [];
+  for (let i = 0; i < segs; i++) {
+    const a = i * 2;
+    const b = a + 2;
+    indices.push(a, b, a + 1, a + 1, b, b + 1);
+  }
+  const t = segs * 2;
+  const bb = t + 2;
+  indices.push(t, t + 1, bb, t + 1, bb + 1, bb);
+  const geometry = new BufferGeometry();
+  geometry.setAttribute('position', new BufferAttribute(new Float32Array(positions), 3));
+  geometry.setIndex(indices);
+  geometry.computeVertexNormals();
+  return geometry;
 }
 
 /** 양쪽 벽의 안쪽 면 수직 띠 (콜라이더 전용) */
@@ -349,8 +459,8 @@ function addProps(group: Group, data: TrackData, path: TrackPath, halfW: number,
   const canopyGeom = new SphereGeometry(2.2, 10, 8);
   canopyGeom.scale(1, 0.85, 1);
   canopyGeom.translate(0, 3.4, 0);
-  const trunks = new InstancedMesh(trunkGeom, new MeshToonMaterial({ color: '#b07a4f' }), Math.max(1, trees.length));
-  const canopies = new InstancedMesh(canopyGeom, new MeshToonMaterial({ color: '#79c46f' }), Math.max(1, trees.length));
+  const trunks = new InstancedMesh(trunkGeom, new MeshToonMaterial({ color: data.props?.trunk ?? '#b07a4f' }), Math.max(1, trees.length));
+  const canopies = new InstancedMesh(canopyGeom, new MeshToonMaterial({ color: data.props?.canopy ?? '#79c46f' }), Math.max(1, trees.length));
   trees.forEach((t, i) => {
     const sc = 0.8 + t.r * 0.7;
     dummy.position.set(t.x, data.groundY, t.z);
@@ -370,7 +480,7 @@ function addProps(group: Group, data: TrackData, path: TrackPath, halfW: number,
   const flowerGeom = new ConeGeometry(0.35, 0.5, 6);
   flowerGeom.translate(0, 0.25, 0);
   const flowerMesh = new InstancedMesh(flowerGeom, new MeshToonMaterial({ vertexColors: false, color: '#ffffff' }), Math.max(1, flowers.length));
-  const palette = [new Color('#ff8aa6'), new Color('#ffd166'), new Color('#a9dcf5'), new Color('#fff6ea')];
+  const palette = (data.props?.flowers ?? ['#ff8aa6', '#ffd166', '#a9dcf5', '#fff6ea']).map((c) => new Color(c));
   flowers.forEach((f, i) => {
     dummy.position.set(f.x, data.groundY, f.z);
     dummy.rotation.set(0, f.r * 6, 0);

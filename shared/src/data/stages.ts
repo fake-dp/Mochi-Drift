@@ -1,0 +1,102 @@
+import type { BotDifficulty } from './bots';
+import type { CharacterId } from './characters';
+
+/**
+ * 1인 모드 스테이지 10개 — 기획서 §6.2.
+ * M4 에서는 1~3 만 플레이 가능(available). 나머지는 M7.
+ */
+export type Star3Condition =
+  | { type: 'wall-hits-max'; value: number }
+  | { type: 'drift-boosts-min'; value: number }
+  | { type: 'hits-taken-max'; value: number }
+  | { type: 'shortcut' }
+  | { type: 'press-hits-max'; value: number }
+  | { type: 'instant-boosts-min'; value: number }
+  | { type: 'falls-max'; value: number }
+  | { type: 'lead-last-lap' }
+  | { type: 'gauge-boosts-min'; value: number }
+  | { type: 'time-under'; value: number };
+
+export interface StageDef {
+  id: number;
+  name: string;
+  trackId: string;
+  laps: number;
+  botDifficulty: BotDifficulty;
+  /** 새 기믹 설명 (스테이지 선택 화면) */
+  gimmick: string;
+  /** 별 3개 추가 조건 (1위 + 조건) */
+  star3: Star3Condition;
+  star3Text: string;
+  /** 클리어(별 1개 이상) 시 해금되는 캐릭터 */
+  unlockCharacter?: CharacterId;
+  /** 플레이 가능 여부 (M4: 1~3) */
+  available: boolean;
+}
+
+export const STAGES: readonly StageDef[] = [
+  { id: 1, name: '들판 피크닉', trackId: 'picnic', laps: 2, botDifficulty: 1, gimmick: '넓은 도로', star3: { type: 'wall-hits-max', value: 3 }, star3Text: '벽 충돌 3회 이하', available: true },
+  { id: 2, name: '들판 피크닉 R', trackId: 'picnic-r', laps: 3, botDifficulty: 1, gimmick: '점프대', star3: { type: 'drift-boosts-min', value: 10 }, star3Text: '드리프트 부스트 10회', unlockCharacter: 'bangul', available: true },
+  { id: 3, name: '꽃밭 언덕', trackId: 'flower-hill', laps: 3, botDifficulty: 2, gimmick: '오르막·내리막', star3: { type: 'hits-taken-max', value: 0 }, star3Text: '아이템 피격 0회', available: true },
+  { id: 4, name: '과자 공장', trackId: 'factory', laps: 3, botDifficulty: 2, gimmick: '컨베이어 벨트', star3: { type: 'shortcut' }, star3Text: '컨베이어 역이용 지름길 통과', unlockCharacter: 'nurung', available: false },
+  { id: 5, name: '과자 공장 지하', trackId: 'factory-b', laps: 3, botDifficulty: 3, gimmick: '초콜릿 웅덩이, 프레스', star3: { type: 'press-hits-max', value: 0 }, star3Text: '프레스 피격 0회', available: false },
+  { id: 6, name: '눈사람 마을', trackId: 'snow', laps: 3, botDifficulty: 3, gimmick: '빙판, 눈덩이', star3: { type: 'instant-boosts-min', value: 5 }, star3Text: '순간 부스터 5회', unlockCharacter: 'bbojjak', available: false },
+  { id: 7, name: '눈사람 마을 정상', trackId: 'snow-peak', laps: 3, botDifficulty: 4, gimmick: '좁은 절벽길', star3: { type: 'falls-max', value: 0 }, star3Text: '낙하 0회', available: false },
+  { id: 8, name: '밤의 장난감방', trackId: 'toyroom', laps: 3, botDifficulty: 4, gimmick: '움직이는 블록', star3: { type: 'lead-last-lap' }, star3Text: '1위로 마지막 랩 유지', unlockCharacter: 'kkomul', available: false },
+  { id: 9, name: '폭풍 구름길', trackId: 'storm', laps: 3, botDifficulty: 5, gimmick: '바람, 번개', star3: { type: 'gauge-boosts-min', value: 2 }, star3Text: '부스트 게이지 2회 사용', available: false },
+  { id: 10, name: '별빛 레인보우', trackId: 'rainbow', laps: 3, botDifficulty: 5, gimmick: '중력 반전', star3: { type: 'time-under', value: 150 }, star3Text: '1위 + 타임 목표', available: false },
+];
+
+export function getStage(id: number): StageDef {
+  const s = STAGES.find((st) => st.id === id);
+  if (!s) throw new Error(`알 수 없는 스테이지: ${id}`);
+  return s;
+}
+
+/** 별 계산에 쓰는 레이스 결과 요약 */
+export interface RaceSummary {
+  rank: number;
+  totalTime: number;
+  wallHits: number;
+  driftBoosts: number;
+  instantBoosts: number;
+  hitsTaken: number;
+  falls: number;
+  /** 마지막 랩 내내 1위였는지 */
+  ledLastLap: boolean;
+}
+
+export function star3Met(cond: Star3Condition, r: RaceSummary): boolean {
+  switch (cond.type) {
+    case 'wall-hits-max':
+      return r.wallHits <= cond.value;
+    case 'drift-boosts-min':
+      return r.driftBoosts >= cond.value;
+    case 'hits-taken-max':
+      return r.hitsTaken <= cond.value;
+    case 'instant-boosts-min':
+      return r.instantBoosts >= cond.value;
+    case 'falls-max':
+      return r.falls <= cond.value;
+    case 'lead-last-lap':
+      return r.ledLastLap;
+    case 'time-under':
+      return r.totalTime <= cond.value;
+    default:
+      return false; // 아직 구현되지 않은 기믹 조건
+  }
+}
+
+/** 별 개수: 완주 1 / 3위 이내 2 / 1위 + 조건 3 */
+export function computeStars(stage: StageDef, r: RaceSummary): 0 | 1 | 2 | 3 {
+  if (r.rank <= 0) return 0;
+  if (r.rank === 1 && star3Met(stage.star3, r)) return 3;
+  if (r.rank <= 3) return 2;
+  return 1;
+}
+
+/** 스테이지 n 이 열렸는지: 1은 항상, 그 외엔 이전 스테이지를 클리어(별 1 이상) */
+export function isStageUnlocked(stageId: number, starsByStage: Readonly<Record<number, number>>): boolean {
+  if (stageId <= 1) return true;
+  return (starsByStage[stageId - 1] ?? 0) >= 1;
+}

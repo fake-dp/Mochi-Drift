@@ -168,6 +168,11 @@ export class Hud {
     this.root.classList.toggle('hud-boosting', sim.boosting);
   }
 
+  /** 자유 주행 모드: 순위·랩·시간을 숨긴다 */
+  setMode(mode: 'race' | 'free'): void {
+    this.root.classList.toggle('hud-free', mode === 'free');
+  }
+
   setWrongWay(on: boolean): void {
     this.wrongWay.classList.toggle('show', on);
   }

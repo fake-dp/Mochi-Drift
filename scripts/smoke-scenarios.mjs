@@ -17,6 +17,8 @@ export async function runScenario(name, page, helpers) {
       return raceScenario(page, helpers);
     case 'bots':
       return botsScenario(page, helpers);
+    case 'stages':
+      return stagesScenario(page, helpers);
     default:
       throw new Error(`알 수 없는 시나리오: ${name}`);
   }
@@ -27,9 +29,11 @@ export function scenarioQuery(name) {
   switch (name) {
     case 'drive':
     case 'race':
-      return '&bots=0';
+      return '&race&bots=0';
     case 'bots':
-      return '&bots=7&difficulty=3&laps=2&autopilot&seed=7';
+      return '&race&bots=7&difficulty=3&laps=2&autopilot&seed=7';
+    case 'stages':
+      return '&autopilot&bots=3&laps=1&seed=3';
     default:
       return '';
   }
@@ -68,6 +72,124 @@ const waitSimFactory = (page) => (fn, timeout = 20000) => page.waitForFunction(f
 
 async function waitForRace(page) {
   await page.waitForFunction(() => Boolean(window.__mochi?.race && window.__mochi?.player && window.__mochi?.track), null, { timeout: 15000 });
+}
+
+// ------------------------------------------------------------------ M4
+
+async function stagesScenario(page, { sleep, outDir }) {
+  const waitFor = (fn, timeout = 20000) => page.waitForFunction(fn, null, { timeout, polling: 100 });
+  const click = async (sel) => {
+    await page.waitForSelector(sel, { timeout: 15000 });
+    await page.click(sel);
+  };
+  const shot = (name) => page.screenshot({ path: `${outDir}/smoke-stages-${name}.png` });
+
+  // 1) 타이틀 → 첫 실행이면 튜토리얼 안내
+  await waitFor(() => window.__mochi?.screen === 'title');
+  await sleep(600);
+  await shot('title');
+  await click('.title-start');
+  await page.waitForSelector('.dialog-screen', { timeout: 10000 });
+  await shot('tutorial-prompt');
+  await click('.dialog-screen button[data-i="0"]');
+
+  // 2) 튜토리얼 T1~T5: 자동 조향으로 진행. 단계마다 제한 시간이 지나면 강제 성공 (흐름 확인용, 로그에 남김)
+  await waitFor(() => window.__mochi?.tutorial && window.__mochi.tutorial.race, 20000);
+  await sleep(500);
+  await shot('tutorial-t1');
+  const forced = [];
+  for (let i = 0; i < 5; i++) {
+    const t0 = Date.now();
+    const limit = [60000, 120000, 90000, 90000, 120000][i];
+    let advanced = false;
+    while (Date.now() - t0 < limit) {
+      await sleep(400);
+      const st = await page.evaluate(() => (window.__mochi.tutorial ? { idx: window.__mochi.tutorial.stepIndex, done: window.__mochi.tutorial.done } : null));
+      if (!st) break;
+      if (st.idx > i) {
+        advanced = true;
+        break;
+      }
+    }
+    if (!advanced) {
+      forced.push(`T${i + 1}`);
+      await page.evaluate(() => window.__mochi.tutorial.forceStep());
+      await waitFor((i2) => window.__mochi.tutorial && window.__mochi.tutorial.stepIndex > i2, 10000).catch(() => {});
+    }
+    const now = await page.evaluate(() => ({ idx: window.__mochi.tutorial?.stepIndex, step: window.__mochi.tutorial?.step?.id }));
+    console.log(`[smoke] stages: tutorial T${i + 1} ${advanced ? 'cleared' : 'FORCED'} in ${((Date.now() - t0) / 1000).toFixed(0)}s → now ${now.step}`);
+    if (i === 2) await shot('tutorial-t3');
+  }
+  // T6 미니 레이스 (봇 3, 1랩) → 완료 대화상자
+  await waitFor(() => window.__mochi.tutorial && window.__mochi.tutorial.race && window.__mochi.tutorial.race.bots.length === 3, 30000);
+  await sleep(500);
+  await shot('tutorial-t6');
+  await waitFor(() => document.querySelector('.dialog-screen') && window.__mochi.screen === 'result', 300000);
+  await shot('tutorial-done');
+  const afterTutorial = await page.evaluate(() => ({ tutorialDone: window.__mochi.save.state.tutorialDone, todo: window.__mochi.save.isUnlocked('todo') }));
+  console.log('[smoke] stages: tutorial complete', { ...afterTutorial, forced });
+  if (!afterTutorial.tutorialDone) throw new Error('튜토리얼 완료가 저장되지 않음');
+  if (!afterTutorial.todo) throw new Error('토도가 해금되지 않음');
+
+  // 3) 메뉴 → 1인 모드 → 캐릭터 선택(토도 열림) → 스테이지 선택(1만 열림)
+  await click('.dialog-screen button[data-i="0"]');
+  await page.waitForSelector('.menu-screen', { timeout: 10000 });
+  await shot('menu');
+  await click('.menu-solo');
+  await page.waitForSelector('.character-screen', { timeout: 10000 });
+  const todoLocked = await page.evaluate(() => document.querySelector('.char-card[data-id="todo"]').classList.contains('locked'));
+  const bangulLocked = await page.evaluate(() => document.querySelector('.char-card[data-id="bangul"]').classList.contains('locked'));
+  console.log('[smoke] stages: character select', { todoLocked, bangulLocked });
+  if (todoLocked || !bangulLocked) throw new Error('캐릭터 잠금 상태가 틀림');
+  await shot('characters');
+  await click('.char-card[data-id="todo"]');
+  await click('.character-screen .confirm');
+  await page.waitForSelector('.stage-screen', { timeout: 10000 });
+  const stageLocks = await page.evaluate(() => [1, 2, 3, 4].map((i) => document.querySelector(`.stage-card[data-id="${i}"]`).classList.contains('locked')));
+  console.log('[smoke] stages: stage select locks', stageLocks);
+  if (stageLocks[0] || !stageLocks[1] || !stageLocks[2] || !stageLocks[3]) throw new Error('스테이지 잠금 상태가 틀림');
+  await shot('stages');
+
+  // 4) 스테이지 1 → 2 → 3 (자동 조향, 봇 3·1랩)
+  await click('.stage-card[data-id="1"]');
+  for (const id of [1, 2, 3]) {
+    await waitFor((sid) => window.__mochi.screen === 'race' && window.__mochi.stage?.id === sid, 20000, id).catch(() => {});
+    await waitFor(() => window.__mochi.race && window.__mochi.race.phase === 'racing', 20000);
+    await sleep(1500);
+    await shot(`stage${id}-race`);
+    const t0 = Date.now();
+    await waitFor(() => window.__mochi.screen === 'result' && document.querySelector('.result-screen'), 400000);
+    await sleep(300);
+    const r = await page.evaluate(() => {
+      const lr = window.__mochi.lastResult;
+      return { stageId: lr.stageId, rank: lr.summary.rank, stars: lr.stars, jumps: lr.summary.stats.jumps, wallHits: lr.summary.stats.wallHits, record: window.__mochi.save.state.stages[lr.stageId], bangul: window.__mochi.save.isUnlocked('bangul'), next: Boolean(document.querySelector('.result-next')) };
+    });
+    console.log(`[smoke] stages: stage ${id} result`, { ...r, seconds: ((Date.now() - t0) / 1000).toFixed(0) });
+    await shot(`stage${id}-result`);
+    if (r.stageId !== id) throw new Error(`결과 스테이지가 ${id} 가 아님`);
+    if (r.stars < 1) throw new Error('완주했는데 별이 0');
+    if (!r.record || r.record.stars < r.stars) throw new Error('스테이지 기록이 저장되지 않음');
+    if (id === 2 && r.jumps < 1) throw new Error('점프대를 한 번도 타지 않음');
+    if (id === 2 && !r.bangul) throw new Error('스테이지 2 클리어 후 방울이 해금되지 않음');
+    if (id < 3) {
+      if (!r.next) throw new Error('다음 스테이지 버튼이 없음');
+      await click('.result-next');
+    }
+  }
+  await click('.result-exit');
+  await page.waitForSelector('.stage-screen', { timeout: 10000 });
+  const saved = await page.evaluate(() => {
+    let raw;
+    try {
+      raw = JSON.parse(window.localStorage.getItem('mochi-drift.save'));
+    } catch {
+      raw = null;
+    }
+    return raw && { stages: Object.keys(raw.stages), unlocked: raw.unlockedCharacters, tutorialDone: raw.tutorialDone };
+  });
+  console.log('[smoke] stages: saved', saved);
+  await shot('stages-after');
+  if (!saved || saved.stages.length !== 3 || !saved.unlocked.includes('bangul') || !saved.unlocked.includes('todo')) throw new Error('localStorage 저장 내용이 틀림');
 }
 
 // ------------------------------------------------------------------ M1

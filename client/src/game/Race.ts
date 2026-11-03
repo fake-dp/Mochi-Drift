@@ -9,7 +9,8 @@ import { TrackPath, type TrackData } from '@shared/track';
 import { Autopilot } from '../ai/Autopilot';
 import { BotDriver } from '../ai/BotDriver';
 import { ItemBoxes } from '../items/ItemBoxes';
-import { ItemSystem } from '../items/ItemSystem';
+import { ItemSystem, type ItemEvent } from '../items/ItemSystem';
+import { JUMP_RAMP_LENGTH } from '../tracks/TrackBuilder';
 import { buildTrack } from '../tracks/TrackBuilder';
 import { Hud } from '../ui/Hud';
 import { PauseScreen } from '../ui/PauseScreen';
@@ -39,6 +40,26 @@ export interface RaceOptions {
   items: boolean;
   /** 난수 시드 (재현용). 없으면 Math.random */
   seed?: number;
+  /** 'race': 카운트다운·랩·완주. 'free': 바로 주행, 완주 없음 (튜토리얼·연습) */
+  mode?: 'race' | 'free';
+  /** 완주 후(결과 지연 뒤) 호출. 있으면 Race 는 자체 결과 화면을 띄우지 않는다 */
+  onFinish?: (summary: RaceSummaryData) => void;
+  /** 매 고정 스텝 뒤 호출 (튜토리얼 미션 판정) */
+  onStep?: (race: Race, dt: number) => void;
+}
+
+/** 완주 요약 (스테이지 별·기록·결과 화면) */
+export interface RaceSummaryData {
+  rank: number;
+  total: number;
+  totalTime: number;
+  lapTimes: number[];
+  bestLap: number | null;
+  stats: PlayerKart['stats'];
+  standings: StandingRow[];
+  ledLastLap: boolean;
+  trackName: string;
+  characterName: string;
 }
 
 /** 결정적 난수 (시드가 있을 때) */
@@ -81,6 +102,13 @@ export class Race {
   ranking: number[] = [];
   /** 레이스 전체 아이템 집계 (디버그·스모크) */
   readonly itemStats = { pickups: 0, uses: 0, hits: 0, eats: 0, shieldPops: 0 };
+  /** 마지막 랩 내내 1위였는지 (별 조건) */
+  ledLastLap = false;
+  /** 점프대 위치 (m) */
+  private readonly jumpPadDists: Array<{ dist: number; strength: number }> = [];
+  private finishSent = false;
+  /** 마지막으로 꺼낸 아이템 이벤트 (onStep 훅에서 읽는다) */
+  lastItemEvents: ItemEvent[] = [];
 
   private readonly trackGroup;
   private readonly camera: ChaseCamera;
@@ -178,6 +206,19 @@ export class Race {
     this.hud.setRank(total, total);
     this.rank = total;
     this.ranking = this.karts.map((_, i) => i);
+    for (const pad of data.jumpPads ?? []) this.jumpPadDists.push({ dist: pad.at * this.path.totalLength, strength: pad.strength });
+
+    if (options.mode === 'free') {
+      // 자유 주행: 카운트다운 없이 바로, 랩·순위 표시는 숨긴다
+      this.phase = 'racing';
+      for (const k of this.karts) k.sim.controlEnabled = true;
+      for (const t of this.trackers) t.start(0);
+      this.hud.setMode('free');
+    }
+  }
+
+  get isFree(): boolean {
+    return this.options.mode === 'free';
   }
 
   static async create(world: World, uiRoot: HTMLElement, quality: QualitySettings, options: RaceOptions, fixedDt: number): Promise<Race> {
@@ -279,9 +320,27 @@ export class Race {
     this.sparks.update(dt);
     if (player.lastImpact > 4) this.camera.bump(Math.min(1, player.lastImpact / 20));
 
+    // 점프대: 쐐기 시작점을 앞으로 지나면 발사
+    if (this.jumpPadDists.length) {
+      const L = this.path.totalLength;
+      for (const kart of this.karts) {
+        if (kart.respawnTimer > 0) continue;
+        let d = kart.progress - kart.prevProgress;
+        if (d > L / 2) d -= L;
+        if (d < -L / 2) d += L;
+        if (d <= 0 || d > 25) continue;
+        for (const pad of this.jumpPadDists) {
+          const start = this.path.wrapDist(pad.dist - JUMP_RAMP_LENGTH);
+          const ahead = this.path.wrapDist(start - kart.prevProgress);
+          if (ahead <= d) kart.launch(pad.strength);
+        }
+      }
+    }
+
     if (this.phase === 'racing') this.updateRacing(dt);
     else if (this.phase === 'finished') this.updateFinished(dt);
     this.hud.update(dt);
+    this.options.onStep?.(this, dt);
   }
 
   private updateCountdown(dt: number, input: FrameInput): void {
@@ -329,12 +388,14 @@ export class Race {
       if (ev.type === 'lap') {
         this.hud.setLap(tracker.lap, this.totalLaps);
         const last = tracker.lap === this.totalLaps;
-        this.hud.showCenter(last ? '마지막 랩!' : `${tracker.lap}랩`, `랩 타임 ${formatTime(ev.lapTime)}`, `lap${tracker.lap}`, 1.6, 'small');
+        if (last) this.ledLastLap = this.rank === 1;
+        if (!this.isFree) this.hud.showCenter(last ? '마지막 랩!' : `${tracker.lap}랩`, `랩 타임 ${formatTime(ev.lapTime)}`, `lap${tracker.lap}`, 1.6, 'small');
       } else if (ev.type === 'finish') {
         this.finish(tracker.finishTime);
       }
     });
     this.updateRank();
+    if (this.playerTracker.lap === this.totalLaps && this.rank !== 1) this.ledLastLap = false;
 
     // 아이템: 상자 획득, 투사체 이동·적중
     if (this.items) {
@@ -343,7 +404,8 @@ export class Race {
         this.items!.tryPickup(kart, this.rankOfKart(i), total);
       });
       this.items.update(dt, this.karts);
-      for (const ev of this.items.drainEvents()) {
+      this.lastItemEvents = this.items.drainEvents();
+      for (const ev of this.lastItemEvents) {
         if (ev.type === 'pickup') this.itemStats.pickups++;
         else if (ev.type === 'use') this.itemStats.uses++;
         else if (ev.type === 'hit') this.itemStats.hits++;
@@ -396,18 +458,19 @@ export class Race {
       const ev = tracker.update(kart.progress, lateral, halfW, this.raceTime, dt);
       if (ev?.type === 'finish') this.finishOrder.push(i);
     });
-    if (this.result) return;
+    if (this.result || this.finishSent) return;
     this.resultTimer -= dt;
     if (this.resultTimer > 0) return;
     this.updateRank();
     const t = this.playerTracker;
     this.hud.setVisible(false);
-    const standings: StandingRow[] = this.ranking.map((ki, pos) => ({
-      rank: pos + 1,
-      name: this.karts[ki]!.name,
-      time: this.trackers[ki]!.finished ? this.trackers[ki]!.finishTime : null,
-      isPlayer: ki === this.playerIndex,
-    }));
+    const summary = this.summary();
+    if (this.options.onFinish) {
+      this.finishSent = true;
+      this.options.onFinish(summary);
+      return;
+    }
+    const standings = summary.standings;
     this.result = new ResultScreen(
       this.uiRoot,
       {
@@ -426,6 +489,29 @@ export class Race {
       },
       () => this.onRestart?.(),
     );
+  }
+
+  /** 현재 상태 요약 (완주 전에도 호출 가능) */
+  summary(): RaceSummaryData {
+    const t = this.playerTracker;
+    const standings: StandingRow[] = this.ranking.map((ki, pos) => ({
+      rank: pos + 1,
+      name: this.karts[ki]!.name,
+      time: this.trackers[ki]!.finished ? this.trackers[ki]!.finishTime : null,
+      isPlayer: ki === this.playerIndex,
+    }));
+    return {
+      rank: this.rank,
+      total: this.karts.length,
+      totalTime: t.finished ? t.finishTime : this.raceTime,
+      lapTimes: [...t.lapTimes],
+      bestLap: t.bestLap,
+      stats: { ...this.player.stats },
+      standings,
+      ledLastLap: this.ledLastLap,
+      trackName: this.options.track.name,
+      characterName: this.options.character.name,
+    };
   }
 
   togglePause(): void {
@@ -447,7 +533,7 @@ export class Race {
   render(alpha: number, frameDt: number): void {
     const player = this.player;
     const dt = this.paused ? 0 : frameDt;
-    for (const kart of this.karts) kart.view.update(kart.sim, alpha, dt);
+    for (const kart of this.karts) kart.view.update(kart.sim, alpha, dt, kart.groundNormal);
     this.visualPos.copy(player.view.root.position);
     if (!this.paused) this.camera.update(player.sim, this.visualPos, player.view.root.rotation.y, this.lookBack, frameDt);
     this.world.sun.position.set(this.visualPos.x + 40, 70, this.visualPos.z + 30);

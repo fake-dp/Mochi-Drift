@@ -114,6 +114,8 @@ export class KartView {
   private curY = 0;
   private curHeading = 0;
   private steerVisual = 0;
+  private slopePitch = 0;
+  private slopeRoll = 0;
   private time = Math.random() * 10;
 
   constructor(character: CharacterDef, shadows: boolean) {
@@ -176,6 +178,7 @@ export class KartView {
 
     this.body.add(bodyMesh, this.mochi, this.wheels, this.flames);
     this.root.add(this.body, this.shield);
+    this.root.rotation.order = 'YXZ';
   }
 
   /** 드리프트 시작 시 깡총 */
@@ -223,11 +226,26 @@ export class KartView {
     this.wheels.instanceMatrix.needsUpdate = true;
   }
 
-  /** 렌더 프레임마다 호출 */
-  update(sim: KartSim, alpha: number, dt: number): void {
+  /** 렌더 프레임마다 호출. groundNormal 이 있으면 경사에 맞춰 차체를 기울인다 */
+  update(sim: KartSim, alpha: number, dt: number, groundNormal?: { x: number; y: number; z: number }): void {
     this.time += dt;
     this.root.position.set(lerp(this.prevX, this.curX, alpha), lerp(this.prevY, this.curY, alpha), lerp(this.prevZ, this.curZ, alpha));
-    this.root.rotation.y = lerpAngle(this.prevHeading, this.curHeading, alpha);
+    const heading = lerpAngle(this.prevHeading, this.curHeading, alpha);
+    this.root.rotation.y = heading;
+    if (groundNormal) {
+      const fx = Math.sin(heading);
+      const fz = Math.cos(heading);
+      const rx = -fz;
+      const rz = fx;
+      // 오르막이면 코가 들리고(pitch < 0), 왼쪽이 높으면 왼쪽이 올라간다(roll > 0)
+      const pitchTarget = Math.atan2(groundNormal.x * fx + groundNormal.z * fz, Math.max(0.2, groundNormal.y));
+      const rollTarget = Math.atan2(groundNormal.x * rx + groundNormal.z * rz, Math.max(0.2, groundNormal.y));
+      const k = Math.min(1, dt * 10);
+      this.slopePitch += (pitchTarget - this.slopePitch) * k;
+      this.slopeRoll += (rollTarget - this.slopeRoll) * k;
+    }
+    this.root.rotation.x = this.slopePitch;
+    this.root.rotation.z = this.slopeRoll;
 
     // 깡총
     if (this.hopVel !== 0 || this.hopY > 0) {

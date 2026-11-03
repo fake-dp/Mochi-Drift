@@ -1,0 +1,42 @@
+import { describe, expect, it } from 'vitest';
+import { STAGES, computeStars, getStage, isStageUnlocked, type RaceSummary } from './stages';
+import { TUTORIAL_STEPS } from './tutorial';
+import { TRACKS } from '../track';
+
+const base: RaceSummary = { rank: 1, totalTime: 100, wallHits: 0, driftBoosts: 0, instantBoosts: 0, hitsTaken: 0, falls: 0, ledLastLap: false };
+
+describe('stages', () => {
+  it('10개, id 1~10, 1~3만 플레이 가능하고 그 트랙은 등록되어 있다', () => {
+    expect(STAGES.map((s) => s.id)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+    const available = STAGES.filter((s) => s.available);
+    expect(available.map((s) => s.id)).toEqual([1, 2, 3]);
+    for (const s of available) expect(TRACKS[s.trackId], s.trackId).toBeDefined();
+  });
+
+  it('별: 완주 1 / 3위 이내 2 / 1위+조건 3', () => {
+    const s1 = getStage(1); // 벽 충돌 3회 이하
+    expect(computeStars(s1, { ...base, rank: 5 })).toBe(1);
+    expect(computeStars(s1, { ...base, rank: 3 })).toBe(2);
+    expect(computeStars(s1, { ...base, rank: 1, wallHits: 4 })).toBe(2);
+    expect(computeStars(s1, { ...base, rank: 1, wallHits: 3 })).toBe(3);
+    expect(computeStars(s1, { ...base, rank: 0 })).toBe(0);
+    const s2 = getStage(2); // 드리프트 부스트 10회
+    expect(computeStars(s2, { ...base, driftBoosts: 9 })).toBe(2);
+    expect(computeStars(s2, { ...base, driftBoosts: 10 })).toBe(3);
+    const s3 = getStage(3); // 피격 0회
+    expect(computeStars(s3, { ...base, hitsTaken: 1 })).toBe(2);
+    expect(computeStars(s3, { ...base, hitsTaken: 0 })).toBe(3);
+  });
+
+  it('스테이지 해금은 이전 스테이지 클리어', () => {
+    expect(isStageUnlocked(1, {})).toBe(true);
+    expect(isStageUnlocked(2, {})).toBe(false);
+    expect(isStageUnlocked(2, { 1: 1 })).toBe(true);
+    expect(isStageUnlocked(3, { 1: 3 })).toBe(false);
+    expect(isStageUnlocked(3, { 1: 3, 2: 2 })).toBe(true);
+  });
+
+  it('튜토리얼은 T1~T6', () => {
+    expect(TUTORIAL_STEPS.map((t) => t.id)).toEqual(['T1', 'T2', 'T3', 'T4', 'T5', 'T6']);
+  });
+});

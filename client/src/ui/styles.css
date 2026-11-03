@@ -668,3 +668,529 @@ body {
     height: 34px;
   }
 }
+
+.hud-free .hud-rank,
+.hud-free .hud-topright {
+  display: none;
+}
+
+/* ---- 공통 화면 ---- */
+.screen {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: linear-gradient(180deg, rgba(255, 246, 234, 0.55), rgba(255, 246, 234, 0.85));
+  overflow: auto;
+}
+
+.link {
+  background: none;
+  border: 0;
+  padding: 6px 10px;
+  color: var(--plum);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 700;
+  text-decoration: underline;
+  cursor: pointer;
+  opacity: 0.8;
+}
+
+.btn.disabled,
+.btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+  box-shadow: none;
+  transform: none;
+}
+
+.screen-head {
+  width: min(960px, 100%);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 12px;
+}
+
+.screen-head h2 {
+  margin: 0;
+  font-size: 26px;
+  color: var(--plum);
+}
+
+.screen-sub {
+  font-weight: 700;
+  color: var(--plum);
+}
+
+.screen-foot {
+  margin-top: 14px;
+}
+
+/* ---- 타이틀 / 메뉴 ---- */
+.title-block,
+.menu-block {
+  text-align: center;
+}
+
+.title-kicker {
+  margin: 0 0 4px;
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--plum);
+  opacity: 0.8;
+}
+
+.logo {
+  margin: 0;
+  font-size: clamp(56px, 12vw, 112px);
+  font-weight: 900;
+  line-height: 1;
+  letter-spacing: -0.04em;
+  color: var(--strawberry);
+  text-shadow: 0 6px 0 #fff, 0 12px 30px rgba(59, 47, 63, 0.18);
+}
+
+.logo span {
+  display: block;
+  color: var(--plum);
+  font-size: 0.72em;
+}
+
+.logo.small {
+  font-size: clamp(36px, 7vw, 56px);
+}
+
+.logo.small span {
+  display: inline;
+  margin-left: 0.2em;
+}
+
+.title-start {
+  margin-top: 28px;
+  font-size: 22px;
+  padding: 14px 44px;
+}
+
+.title-hint,
+.result-hint {
+  margin: 10px 0 0;
+  font-size: 12px;
+  opacity: 0.6;
+}
+
+.menu-stars {
+  margin: 4px 0 14px;
+  font-size: 15px;
+}
+
+.menu-stars b {
+  color: var(--strawberry);
+}
+
+.menu-buttons {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  align-items: stretch;
+  min-width: 260px;
+}
+
+.menu-buttons .btn {
+  margin-top: 10px;
+}
+
+.menu-warn {
+  margin: 12px 0 0;
+  font-size: 12px;
+  color: #c0392b;
+}
+
+.menu-reset {
+  margin-top: 14px;
+  font-size: 12px;
+}
+
+/* ---- 캐릭터 선택 ---- */
+.char-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(140px, 1fr));
+  gap: 12px;
+  width: min(960px, 100%);
+}
+
+.char-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 14px 10px 12px;
+  border: 3px solid transparent;
+  border-radius: 22px;
+  background: var(--panel);
+  font: inherit;
+  color: var(--ink);
+  cursor: pointer;
+  box-shadow: 0 6px 18px rgba(59, 47, 63, 0.12);
+  transition: transform 0.12s, border-color 0.12s;
+}
+
+.char-card:hover:not(:disabled) {
+  transform: translateY(-3px);
+}
+
+.char-card.selected {
+  border-color: var(--strawberry);
+  transform: translateY(-3px) scale(1.03);
+}
+
+.char-card.locked {
+  cursor: default;
+  filter: grayscale(0.7);
+  opacity: 0.6;
+}
+
+.char-name {
+  font-size: 18px;
+  color: var(--plum);
+}
+
+.char-motif {
+  font-size: 12px;
+  opacity: 0.7;
+}
+
+.char-stats {
+  width: 100%;
+  margin-top: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.stat {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+}
+
+.stat span {
+  width: 44px;
+  text-align: right;
+  opacity: 0.75;
+}
+
+.stat i {
+  flex: 1;
+  height: 7px;
+  border-radius: 4px;
+  background: rgba(59, 47, 63, 0.12);
+  position: relative;
+  overflow: hidden;
+}
+
+.stat i::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  width: calc(var(--v) / 5 * 100%);
+  border-radius: 4px;
+  background: var(--strawberry);
+}
+
+.char-lock,
+.stage-lock {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--plum);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+/* 얼굴 */
+.face {
+  --face: #fff;
+  --size: 56px;
+  position: relative;
+  display: inline-block;
+  width: var(--size);
+  height: calc(var(--size) * 0.9);
+  border-radius: 50%;
+  background: var(--face);
+  box-shadow: inset -4px -6px 0 rgba(0, 0, 0, 0.06);
+}
+
+.face .eye {
+  position: absolute;
+  top: 42%;
+  width: 14%;
+  height: 16%;
+  border-radius: 50%;
+  background: #2d2330;
+}
+
+.face .eye.l {
+  left: 28%;
+}
+
+.face .eye.r {
+  right: 28%;
+}
+
+.face .blush {
+  position: absolute;
+  top: 60%;
+  width: 18%;
+  height: 10%;
+  border-radius: 50%;
+  background: #ff9fb6;
+}
+
+.face .blush.l {
+  left: 12%;
+}
+
+.face .blush.r {
+  right: 12%;
+}
+
+/* ---- 스테이지 선택 ---- */
+.stage-grid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(150px, 1fr));
+  gap: 12px;
+  width: min(1040px, 100%);
+}
+
+.stage-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  padding: 12px 12px 10px;
+  border: 3px solid transparent;
+  border-radius: 20px;
+  background: var(--panel);
+  font: inherit;
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+  box-shadow: 0 6px 18px rgba(59, 47, 63, 0.12);
+  transition: transform 0.12s;
+}
+
+.stage-card:hover:not(:disabled),
+.stage-card:focus-visible {
+  transform: translateY(-3px);
+  border-color: var(--strawberry);
+}
+
+.stage-card.locked {
+  cursor: default;
+  opacity: 0.55;
+}
+
+.stage-num {
+  font-size: 26px;
+  font-weight: 900;
+  color: var(--strawberry);
+  line-height: 1;
+}
+
+.stage-name {
+  font-size: 16px;
+  color: var(--plum);
+}
+
+.stage-meta,
+.stage-gimmick,
+.stage-record,
+.stage-star3 {
+  font-size: 11px;
+  opacity: 0.75;
+}
+
+.stage-star3 {
+  margin-top: 2px;
+}
+
+.stars {
+  display: inline-flex;
+  gap: 2px;
+  margin: 4px 0;
+}
+
+.star {
+  width: 18px;
+  height: 18px;
+  fill: rgba(59, 47, 63, 0.15);
+}
+
+.star.on {
+  fill: #ffc43d;
+}
+
+/* ---- 스테이지 결과 ---- */
+.result-screen {
+  background: rgba(59, 47, 63, 0.25);
+}
+
+.result-stage {
+  position: static;
+  max-height: calc(100% - 20px);
+  overflow: auto;
+  text-align: center;
+}
+
+.result-stars .star {
+  width: 34px;
+  height: 34px;
+}
+
+.result-star-cond {
+  display: flex;
+  justify-content: center;
+  gap: 10px;
+  font-size: 12px;
+  opacity: 0.8;
+}
+
+.result-star-cond span {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(59, 47, 63, 0.08);
+}
+
+.result-star-cond span.ok {
+  background: #ffe9a8;
+  color: #7a5a00;
+  font-weight: 700;
+}
+
+.result-unlock {
+  margin: 8px 0 2px;
+  padding: 8px 14px;
+  border-radius: 14px;
+  background: var(--matcha);
+  color: #244d22;
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.result-record {
+  margin: 6px 0 0;
+  font-size: 12px;
+  opacity: 0.7;
+}
+
+.result-buttons {
+  display: flex;
+  gap: 10px;
+  justify-content: center;
+  flex-wrap: wrap;
+}
+
+.result-buttons .btn {
+  margin-top: 12px;
+}
+
+/* ---- 대화상자 ---- */
+.dialog {
+  max-width: 420px;
+}
+
+.dialog-buttons {
+  display: flex;
+  gap: 10px;
+  justify-content: center;
+}
+
+/* ---- 튜토리얼 패널 ---- */
+.tutorial-panel {
+  position: absolute;
+  top: 14px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(560px, calc(100% - 32px));
+  padding: 12px 18px 10px;
+  border-radius: 20px;
+  background: var(--panel);
+  box-shadow: 0 8px 24px rgba(59, 47, 63, 0.18);
+  text-align: center;
+  transition: background 0.2s;
+}
+
+.tutorial-panel.success {
+  background: #e6f6d8;
+}
+
+.tutorial-dots {
+  display: flex;
+  justify-content: center;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+
+.tutorial-dots i {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: rgba(59, 47, 63, 0.15);
+}
+
+.tutorial-dots i.done {
+  background: var(--matcha);
+}
+
+.tutorial-dots i.now {
+  background: var(--strawberry);
+  transform: scale(1.25);
+}
+
+.tutorial-title {
+  display: block;
+  font-size: 18px;
+  color: var(--plum);
+}
+
+.tutorial-hint {
+  margin: 4px 0 2px;
+  font-size: 14px;
+}
+
+.tutorial-progress {
+  display: block;
+  font-size: 20px;
+  font-weight: 900;
+  color: var(--strawberry);
+  min-height: 24px;
+}
+
+.tutorial-skip {
+  font-size: 12px;
+  margin-top: 2px;
+}
+
+@media (max-width: 720px) {
+  .char-grid {
+    grid-template-columns: repeat(2, 1fr);
+  }
+  .stage-grid {
+    grid-template-columns: repeat(2, 1fr);
+  }
+  .tutorial-panel {
+    top: 8px;
+    padding: 8px 12px;
+  }
+}
