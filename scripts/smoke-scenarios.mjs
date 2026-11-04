@@ -663,7 +663,8 @@ async function raceScenario(page, { sleep, outDir }) {
 
   // 3) 일시정지: Esc → 멈춤, 오버레이 표시, 다시 Esc → 재개
   await page.keyboard.press('Escape');
-  await sleep(150);
+  // 헤드리스는 한 프레임이 100 ms 를 넘을 수 있어 조건 대기
+  await waitSim(() => window.__mochi.race.paused, 5000);
   const p1 = await readSim(page);
   if (!p1.paused || !(await hasEl('.pause'))) throw new Error('일시정지가 동작하지 않음');
   await sleep(400);
@@ -671,7 +672,7 @@ async function raceScenario(page, { sleep, outDir }) {
   if (p2.raceTime !== p1.raceTime) throw new Error('일시정지 중 시간이 흐름');
   await page.screenshot({ path: `${outDir}/smoke-pause.png` });
   await page.keyboard.press('Escape');
-  await sleep(150);
+  await waitSim(() => !window.__mochi.race.paused, 5000);
   if ((await readSim(page)).paused || (await hasEl('.pause'))) throw new Error('일시정지 해제가 동작하지 않음');
   await page.keyboard.up('ArrowUp');
 
