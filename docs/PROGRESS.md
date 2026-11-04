@@ -273,3 +273,14 @@
 1. `npm run build` 출력: `three-*.js`, `colyseus-*.js`, `rapier-*.js`, `rapier_wasm3d_bg-*.wasm` 이 따로 나오고 `dist/index.html` 의 modulepreload 에는 three 만 있다.
 2. 브라우저 개발자 도구 네트워크 탭: 타이틀에서 colyseus 청크가 안 받아지고, 메뉴가 뜬 뒤 1~2초 안에 .wasm 이 받아진다. 멀티플레이 버튼을 누르면 그때 colyseus 청크.
 3. 레이스 시작 때 "트랙 준비 중" 표시(느린 네트워크에서만 보임). 탭을 바꾸면 일시정지 화면.
+
+### 스모크 결과 (최적화 빌드)
+- `smoke race`: 별도 .wasm Rapier 로 3랩 완주(1:15.01), 충돌·레이캐스트 동작 동일.
+- `smoke m8`: 스피드전 게이지 부스터 2회·타임어택 신기록·고스트 재생 모두 통과(로딩 표시 포함).
+- `smoke touch`: 모바일 에뮬레이션 조작·품질 전환 통과.
+- `smoke:online`: Colyseus SDK 를 멀티 화면 진입 때 동적으로 받은 뒤 방 생성·코드 입장·봇 채우기·8인 레이스·다음 판·빠른 매칭 통과.
+- 빌드 산출물: index 191 kB(gzip 63) · three 543 kB(gzip 134) · colyseus 169 kB(gzip 53, 지연) · rapier 294 kB(gzip 52, 지연) · rapier .wasm 3,082 kB(gzip 1,188, 지연) · CSS 23 kB(gzip 5.5).
+
+### 메모 (정직하게)
+- 실제 네트워크 전송량은 호스팅의 gzip/brotli 설정에 달려 있다. 정적 호스팅(Vercel·Netlify·Cloudflare Pages 등)은 기본으로 압축하지만 직접 서버를 올리면 압축을 켜야 한다. `.wasm` 에 `Content-Type: application/wasm` 이 와야 스트리밍 컴파일이 된다.
+- 휴대폰 실기기 측정은 여전히 못 했다. 헤드리스 소프트웨어 렌더링은 FPS 비교에 의미가 없다.
