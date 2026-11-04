@@ -39,7 +39,8 @@ async function waitHttp(url, label) {
   throw new Error(`${label} 가 뜨지 않았습니다.`);
 }
 
-const pageUrl = (name, extra = '') => `${URL_BASE}/?debug&autopilot&multi&server=ws://localhost:${WS_PORT}&name=${encodeURIComponent(name)}${extra}`;
+// 창 세 개를 한 머신에서 소프트웨어 렌더링하므로 저품질로 (장식·파티클을 줄여 전송 주기를 지킨다)
+const pageUrl = (name, extra = '') => `${URL_BASE}/?debug&autopilot&multi&quality=low&server=ws://localhost:${WS_PORT}&name=${encodeURIComponent(name)}${extra}`;
 
 async function openPage(browser, name, errors) {
   const context = await browser.newContext({ viewport: { width: 1280, height: 720 } });
@@ -120,7 +121,9 @@ try {
   // 4) 전원 레이스 진입
   const pages = [host, ...guests];
   for (const p of pages) await waitFor(p, () => window.__mochi.online && window.__mochi.online.phase === 'racing', 30000);
-  await sleep(4000);
+  // 방장이 상태를 20번 이상 보낼 때까지 (헤드리스 부하에 따라 4~20초)
+  await waitFor(host, () => window.__mochi.online && window.__mochi.online.stats.sent >= 20, 30000);
+  await sleep(1500);
   const racing = await Promise.all(pages.map(netInfo));
   console.log('[online] 레이스 중', racing.map((r) => ({ isHost: r.isHost, ...r.online })));
   await host.screenshot({ path: `${outDir}/smoke-online-race-host.png` });
