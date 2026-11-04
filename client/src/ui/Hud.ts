@@ -119,16 +119,28 @@ export class Hud {
   }
 
   /** 스피드전 부스터 게이지 (0~1) 와 보관 수 */
+  private gaugeEls: { box: HTMLElement; bar: HTMLElement; stored: HTMLElement[] } | null = null;
+  private gaugeStored = -1;
+
   setGauge(fill: number, stored: number): void {
-    const g = this.root.querySelector('.hud-gauge') as HTMLElement;
+    // 매 프레임 호출되므로 요소를 한 번만 찾는다
+    this.gaugeEls ??= {
+      box: this.root.querySelector('.hud-gauge') as HTMLElement,
+      bar: this.root.querySelector('.hud-gauge-bar i') as HTMLElement,
+      stored: Array.from(this.root.querySelectorAll('.hud-gauge-stored b')) as HTMLElement[],
+    };
+    const g = this.gaugeEls.box;
     if (!g.classList.contains('show')) {
       g.classList.add('show');
       this.root.classList.add('hud-speed');
     }
-    const bar = g.querySelector('.hud-gauge-bar i') as HTMLElement;
+    const bar = this.gaugeEls.bar;
     const style = `transform:scaleX(${fill.toFixed(3)})`;
     if (bar.getAttribute('style') !== style) bar.setAttribute('style', style);
-    g.querySelectorAll('.hud-gauge-stored b').forEach((el, i) => el.classList.toggle('on', i < stored));
+    if (stored !== this.gaugeStored) {
+      this.gaugeStored = stored;
+      this.gaugeEls.stored.forEach((el, i) => el.classList.toggle('on', i < stored));
+    }
   }
 
   /** 상태 효과 연출 (플레이어) */

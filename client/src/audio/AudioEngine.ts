@@ -71,6 +71,16 @@ export class AudioEngine {
   enabled = true;
   bgmEnabled = true;
 
+  /** 탭이 숨겨지면 오디오를 멈추고(배터리·소음), 돌아오면 다시 켠다 */
+  setSuspended(on: boolean): void {
+    if (!this.ctx) return;
+    if (on) {
+      if (this.ctx.state === 'running') void this.ctx.suspend();
+    } else if (this.ctx.state === 'suspended') {
+      void this.ctx.resume();
+    }
+  }
+
   /** 첫 사용자 입력 뒤에 호출 */
   unlock(): void {
     if (this.ctx) {

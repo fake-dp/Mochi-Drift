@@ -1854,3 +1854,63 @@ body {
     opacity: 0.6;
   }
 }
+
+/* ---- 로딩 표시 ---- */
+.loading-overlay {
+  position: absolute;
+  inset: 0;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+  background: rgba(247, 233, 215, 0.55);
+}
+
+.loading-overlay.show {
+  display: flex;
+  animation: screen-in 0.2s ease-out;
+}
+
+.loading-box {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 18px 28px;
+  border-radius: 20px;
+  background: var(--cream);
+  box-shadow: 0 8px 24px rgba(59, 47, 63, 0.14);
+  color: var(--plum);
+  font-weight: 800;
+}
+
+.loading-dots {
+  display: flex;
+  gap: 8px;
+}
+
+.loading-dots i {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--strawberry);
+  animation: loading-bounce 0.9s ease-in-out infinite;
+}
+
+.loading-dots i:nth-child(2) {
+  animation-delay: 0.15s;
+}
+
+.loading-dots i:nth-child(3) {
+  animation-delay: 0.3s;
+}
+
+@keyframes loading-bounce {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-8px);
+  }
+}

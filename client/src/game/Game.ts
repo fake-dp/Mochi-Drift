@@ -27,7 +27,9 @@ import type { Screen } from '../ui/screens/Screen';
 import { TouchControls, isTouchDevice } from '../ui/TouchControls';
 import { QualityController } from './QualityController';
 import { audio } from '../audio';
-import { NetClient } from '../net/NetClient';
+import type { NetClient } from '../net/NetClient';
+import { loadRapier } from './Physics';
+import { LoadingOverlay } from '../ui/LoadingOverlay';
 import { OnlineRace } from './OnlineRace';
 import { MultiplayerScreen } from '../ui/screens/MultiplayerScreen';
 import { LobbyScreen } from '../ui/screens/LobbyScreen';
@@ -72,6 +74,7 @@ export class Game {
   private readonly hint: ControlsHint;
   readonly touch: TouchControls | null = null;
   readonly isTouch: boolean;
+  private readonly loading: LoadingOverlay;
   /** 디버그·스모크용 오디오 엔진 접근 */
   readonly audio = audio;
   private showcase: Showcase | null = null;
@@ -89,6 +92,7 @@ export class Game {
     this.nickname = this.params.get('name') ?? this.save.state.nickname ?? '';
     this.input = new Input();
     this.isTouch = isTouchDevice();
+    this.loading = new LoadingOverlay(uiRoot);
     // 오디오는 첫 입력 뒤에만 켤 수 있다
     audio.enabled = this.save.state.settings.sound;
     audio.bgmEnabled = this.save.state.settings.music;
@@ -98,6 +102,12 @@ export class Game {
     };
     window.addEventListener('pointerdown', unlock, { passive: true });
     window.addEventListener('keydown', unlock);
+    // 탭을 벗어나면 1인 레이스는 일시정지, 소리는 멈춤 (멀티는 서버 시간이 흐르므로 소리만)
+    document.addEventListener('visibilitychange', () => {
+      const hidden = document.hidden;
+      audio.setSuspended(hidden);
+      if (hidden && this.race && !this.race.paused && this.race.phase !== 'finished') this.race.togglePause();
+    });
     uiRoot.addEventListener('click', (e) => {
       if ((e.target as HTMLElement).closest('button')) audio.play('ui');
     });
@@ -137,11 +147,17 @@ export class Game {
 
   async start(): Promise<void> {
     const p = this.params;
-    if (p.has('multi')) this.showMultiplayer();
+    if (p.has('multi')) await this.showMultiplayer();
     else if (p.has('race')) await this.startQuickRace();
     else if (p.has('stage')) await this.startStage(Number(p.get('stage')), p.has('timeattack'));
     else if (p.has('tutorial')) await this.startTutorial();
     else this.showTitle();
+    // 메뉴가 뜬 뒤 한가할 때 Rapier(.wasm)를 미리 받아 두면 첫 레이스가 바로 시작된다
+    if (!this.race && !this.tutorial && !this.online) {
+      const prefetch = (): void => void loadRapier().catch(() => undefined);
+      if (typeof window.requestIdleCallback === 'function') window.requestIdleCallback(prefetch, { timeout: 4000 });
+      else window.setTimeout(prefetch, 1500);
+    }
     this.loop.start();
   }
 
@@ -199,7 +215,7 @@ export class Game {
         onTutorial: () => void this.startTutorial(),
         onSolo: () => this.showCharacterSelect(() => this.showStageSelect()),
         onQuickRace: () => this.showCharacterSelect(() => void this.startQuickRace()),
-        onMultiplayer: () => this.showCharacterSelect(() => this.showMultiplayer()),
+        onMultiplayer: () => this.showCharacterSelect(() => void this.showMultiplayer()),
         onSettings: () => this.showSettings(),
         onReset: () => {
           this.save.reset();
@@ -284,13 +300,24 @@ export class Game {
 
   // ---------------------------------------------------------------- 멀티플레이
 
-  showMultiplayer(): void {
+  async showMultiplayer(): Promise<void> {
     this.teardownPlay();
     this.ensureShowcase();
     this.clearScreen();
     this.screen = 'multiplayer';
-    const net = this.net ?? new NetClient();
-    this.net = net;
+    let net = this.net;
+    if (!net) {
+      // Colyseus SDK(gzip 53 kB)는 멀티에 들어올 때만 받는다
+      this.loading.show('멀티플레이 준비 중');
+      try {
+        const { NetClient } = await import('../net/NetClient');
+        net = new NetClient();
+      } finally {
+        this.loading.hide();
+      }
+      if (this.screen !== 'multiplayer') return;
+      this.net = net;
+    }
     net.skinId = this.currentSkin().id;
     const screen = new MultiplayerScreen(this.uiRoot, this.nickname, net.url, {
       onCreate: (name) => void this.connect(screen, name, () => net.createRoom(name, this.characterId).then(() => undefined)),
@@ -338,7 +365,7 @@ export class Game {
 
   showLobby(): void {
     const net = this.net;
-    if (!net?.state) return this.showMultiplayer();
+    if (!net?.state) return void this.showMultiplayer();
     this.teardownPlay();
     this.ensureShowcase();
     this.clearScreen();
@@ -391,6 +418,7 @@ export class Game {
       this.lastStandings = null;
       const me = net.me();
       const character = getCharacter(me?.characterId ?? this.characterId);
+      this.loading.show('트랙 준비 중');
       const online = await OnlineRace.create(this.world, this.uiRoot, this.quality, net, {
         character,
         autopilot: this.autopilot,
@@ -526,6 +554,7 @@ export class Game {
       this.clearScreen();
       this.screen = 'race';
       this.stage = stage;
+      this.loading.show('트랙 준비 중');
       const race = await Race.create(
         this.world,
         this.uiRoot,
@@ -538,6 +567,7 @@ export class Game {
       audio.playBgm(options.track.theme);
       this.showPlayControls();
     } finally {
+      this.loading.hide();
       this.busy = false;
     }
   }
@@ -610,7 +640,12 @@ export class Game {
         onComplete: (skipped) => this.onTutorialComplete(skipped),
       });
       this.tutorial = tutorial;
-      await tutorial.start();
+      this.loading.show('연습장 준비 중');
+      try {
+        await tutorial.start();
+      } finally {
+        this.loading.hide();
+      }
       audio.playBgm('field');
       this.showPlayControls();
     } finally {

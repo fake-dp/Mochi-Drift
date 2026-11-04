@@ -1,4 +1,4 @@
-import type RAPIER from '@dimforge/rapier3d-compat';
+import type RAPIER from '@dimforge/rapier3d';
 import { Vector3 } from 'three';
 
 const UP = new Vector3(0, 1, 0);

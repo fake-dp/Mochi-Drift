@@ -1,15 +1,18 @@
-import type RAPIER_NS from '@dimforge/rapier3d-compat';
+import type RAPIER_NS from '@dimforge/rapier3d';
 
 type RapierModule = typeof RAPIER_NS;
 let RAPIER: RapierModule | null = null;
 
-/** Rapier(WASM 내장, 약 2 MB)는 레이스가 시작될 때 처음 한 번만 동적으로 불러온다 (첫 로딩 분리) */
-async function loadRapier(): Promise<RapierModule> {
-  if (RAPIER) return RAPIER;
-  const mod = await import('@dimforge/rapier3d-compat');
-  await mod.default.init();
-  RAPIER = mod.default;
-  return RAPIER;
+let loading: Promise<RapierModule> | null = null;
+
+/** Rapier(.wasm 약 3 MB, gzip 1.2 MB)는 레이스가 시작될 때 처음 한 번만 동적으로 불러온다 (첫 로딩 분리) */
+export function loadRapier(): Promise<RapierModule> {
+  if (RAPIER) return Promise.resolve(RAPIER);
+  loading ??= import('@dimforge/rapier3d').then((mod) => {
+    RAPIER = mod.default;
+    return RAPIER;
+  });
+  return loading;
 }
 
 /**

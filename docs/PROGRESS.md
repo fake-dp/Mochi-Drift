@@ -255,3 +255,21 @@
 - 사운드는 전부 합성음이라 "귀여운 뿌릉" 느낌은 흉내 수준. 정식 BGM·음성은 CC0 에셋이나 제작으로 교체할 때 `ASSETS_LICENSE.md` 에 기록한다. 헤드리스 환경에서는 AudioContext 생성·unlock 까지만 확인했고 실제 소리는 로컬에서 들어봐야 한다.
 - 고스트는 플레이어 위치만 기록(드리프트 불꽃·표정 없음). 기록 1개당 약 3랩 × 0.1초 → 수 KB 라 localStorage 에 10개 스테이지를 넣어도 문제 없다.
 - 타임어택은 1인 모드 전용. 멀티 스피드전은 M6 로비의 규칙 선택 그대로 동작하지만 온라인 스모크는 아이템전만 검증했다.
+
+---
+
+## 웹 최적화 (M8 이후, 완료)
+
+### 한 일
+- **Rapier 를 별도 .wasm 으로**: `@dimforge/rapier3d-compat`(WASM 을 base64 로 JS 에 내장, 4.3 MB / gzip 1.67 MB) → `@dimforge/rapier3d` + `vite-plugin-wasm`. 레이스 진입 시 받는 양이 gzip **1.67 MB → 1.24 MB**(.wasm 1.19 + JS 0.05)로 줄고, base64 디코드 대신 스트리밍 컴파일을 쓴다.
+- **청크 분리** (`client/vite.config.ts` manualChunks): three.js(gzip 134 kB)는 따로 묶어 배포 간 브라우저 캐시가 유지되고, Colyseus SDK(gzip 53 kB)는 멀티플레이 화면에 들어갈 때만 동적 import. 메뉴까지 받는 양 gzip **251 kB → 203 kB**(index 63 + three 134 + CSS 5.5).
+- **Rapier 선로딩**: 타이틀·메뉴가 뜬 뒤 `requestIdleCallback` 으로 Rapier 를 미리 받아 첫 레이스가 바로 시작된다. 받는 중에 레이스를 시작하면 같은 Promise 를 기다린다.
+- **로딩 표시** (`client/src/ui/LoadingOverlay.ts`): 레이스·튜토리얼·멀티 준비가 0.25초를 넘길 때만 점 세 개 애니메이션 + 문구("트랙 준비 중" 등)를 보여 준다. 빠르면 깜빡이지 않는다.
+- **탭 전환**: 탭이 숨겨지면 1인 레이스는 자동 일시정지, 오디오는 `AudioContext.suspend`. 돌아오면 소리는 자동 복구, 레이스는 일시정지 화면에서 이어 하기.
+- **HUD 매 프레임 DOM 조회 제거**: 게이지 요소를 한 번만 찾고 보관 칸은 값이 바뀔 때만 갱신.
+- 핫 패스(Race·KartView·카메라·파티클·아이템·기믹) 매 프레임 객체 생성 없음 재확인(생성자에서만 `new Vector3` 등).
+
+### 확인 방법
+1. `npm run build` 출력: `three-*.js`, `colyseus-*.js`, `rapier-*.js`, `rapier_wasm3d_bg-*.wasm` 이 따로 나오고 `dist/index.html` 의 modulepreload 에는 three 만 있다.
+2. 브라우저 개발자 도구 네트워크 탭: 타이틀에서 colyseus 청크가 안 받아지고, 메뉴가 뜬 뒤 1~2초 안에 .wasm 이 받아진다. 멀티플레이 버튼을 누르면 그때 colyseus 청크.
+3. 레이스 시작 때 "트랙 준비 중" 표시(느린 네트워크에서만 보임). 탭을 바꾸면 일시정지 화면.
