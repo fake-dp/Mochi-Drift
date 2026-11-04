@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { getCharacter } from '../data/characters';
+import { ITEM_RULES } from '../data/items';
 import { KART_TUNING, boostDurationForLevel, driftChargeProgress, driftLevelFor } from '../data/kart';
 import { KartSim, type KartInput } from './KartSim';
 
@@ -326,5 +327,58 @@ describe('KartSim 스피드전 부스터 게이지', () => {
     run(sim, input({ throttle: 1, steer: 1, drift: true }), 2);
     expect(sim.storedBoosts).toBe(0);
     expect(sim.useGaugeBoost()).toBe(false);
+  });
+});
+
+describe('KartSim 추가 상태 (둥둥·끈적·미끌·자석)', () => {
+  it('둥둥 상태는 속도·조향이 크게 줄고 시간이 지나면 풀린다', () => {
+    const sim = new KartSim(getCharacter('kong'));
+    run(sim, input({ throttle: 1 }), 4);
+    const before = sim.maxSpeed;
+    expect(sim.applyHit('float', 1.5)).toBe(true);
+    expect(sim.floating).toBe(true);
+    expect(sim.maxSpeed).toBeCloseTo(before * ITEM_RULES.floatSpeedMult, 3);
+    run(sim, input({ throttle: 1 }), 2);
+    expect(sim.floating).toBe(false);
+  });
+
+  it('끈적 상태는 무적이 짧아 웅덩이 안에서 다시 끈적해질 수 있다', () => {
+    const sim = new KartSim(getCharacter('kong'));
+    expect(sim.applyHit('sticky', 1.2)).toBe(true);
+    expect(sim.invulnTimer).toBeLessThanOrEqual(ITEM_RULES.stickyReHitSec + 1e-9);
+    run(sim, input({ throttle: 1 }), ITEM_RULES.stickyReHitSec + 0.1);
+    expect(sim.sticky).toBe(true);
+    expect(sim.applyHit('sticky', 1.2)).toBe(true);
+  });
+
+  it('미끌 상태는 그립을 낮춘다', () => {
+    const sim = new KartSim(getCharacter('kong'));
+    run(sim, input({ throttle: 1 }), 3);
+    sim.applyHit('wet', 3);
+    sim.step(input({ throttle: 1, steer: 1 }), DT);
+    // 같은 조건의 보통 카트보다 덜 돈다
+    const dry = new KartSim(getCharacter('kong'));
+    run(dry, input({ throttle: 1 }), 3);
+    const h0 = dry.heading;
+    dry.step(input({ throttle: 1, steer: 1 }), DT);
+    const wetTurn = Math.abs(sim.heading - h0);
+    const dryTurn = Math.abs(dry.heading - h0);
+    expect(wetTurn).toBeLessThan(dryTurn);
+  });
+
+  it('자석은 대상이 있을 때만 빨라지고 대상 쪽으로 조향을 보정한다', () => {
+    const sim = new KartSim(getCharacter('kong'));
+    run(sim, input({ throttle: 1 }), 3);
+    const base = sim.maxSpeed;
+    sim.activateMagnet(3);
+    expect(sim.maxSpeed).toBeCloseTo(base, 6); // 대상 없음
+    sim.magnetHasTarget = true;
+    sim.magnetTx = sim.x - 30; // 왼쪽 앞 (heading 0 = +Z, 왼쪽 = +X? 좌측 법선은 (cos h, -sin h) = (1, 0))
+    sim.magnetTz = sim.z + 30;
+    expect(sim.maxSpeed).toBeGreaterThan(base);
+    const h0 = sim.heading;
+    run(sim, input({ throttle: 1, steer: 0 }), 0.5);
+    // 대상이 -X 쪽이면 heading 은 음수 방향(오른쪽 회전)으로 돈다: atan2(-30, 30) < 0
+    expect(sim.heading).toBeLessThan(h0);
   });
 });

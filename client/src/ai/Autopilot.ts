@@ -32,6 +32,8 @@ export class Autopilot {
   readonly opts: AutopilotOptions;
   /** 회피 등으로 외부에서 잠시 더하는 오프셋 (m) */
   extraOffset = 0;
+  /** 피해 갈 고정 장애물 (젤리 범퍼 등): 트랙 좌표 */
+  private obstacles: Array<{ dist: number; lateral: number; radius: number }> = [];
   private readonly out: KartInput = { throttle: 1, steer: 0, drift: false, throttlePressed: false };
   private wantInstant = false;
   private driftHold = 0;
@@ -55,6 +57,26 @@ export class Autopilot {
     this.opts.driftThreshold = v;
   }
 
+  /** 트랙 데이터의 범퍼 등을 장애물로 등록 (진행 비율·좌우 거리·반지름) */
+  setObstacles(list: Array<{ at: number; lateral: number; radius?: number }>, defaultRadius: number): void {
+    this.obstacles = list.map((o) => ({ dist: o.at * this.path.totalLength, lateral: o.lateral, radius: o.radius ?? defaultRadius }));
+  }
+
+  /** 앞 30 m 안의 장애물을 비켜 가도록 차선 오프셋을 조정 */
+  private avoid(progress: number, offset: number): number {
+    let out = offset;
+    for (const o of this.obstacles) {
+      const ahead = this.path.wrapDist(o.dist - progress);
+      if (ahead < 1 || ahead > 40) continue;
+      const clear = o.radius + 3.0;
+      if (Math.abs(out - o.lateral) >= clear) continue;
+      // 이미 치우친 쪽으로, 가운데 장애물이면 바깥쪽 아무 쪽으로
+      const side = out > o.lateral ? 1 : out < o.lateral ? -1 : o.lateral > 0 ? -1 : 1;
+      out = o.lateral + side * clear;
+    }
+    return out;
+  }
+
   compute(sim: KartSim, progress: number, dt: number): KartInput {
     const o = this.out;
     const T = KART_TUNING;
@@ -64,7 +86,7 @@ export class Autopilot {
     this.path.poseAt(progress + lookAhead, pose);
     // 차선 오프셋: 기본 + 느린 흔들림 + 회피
     const noise = this.opts.laneNoise * Math.sin(this.time * 0.6 + this.noisePhase) * 0.5 + this.opts.laneNoise * Math.sin(this.time * 1.7 + this.noisePhase * 2) * 0.5;
-    const offset = this.opts.laneOffset + noise + this.extraOffset;
+    const offset = this.avoid(progress, this.opts.laneOffset + noise + this.extraOffset);
     const nx = Math.cos(pose.heading); // 좌측 법선
     const nz = -Math.sin(pose.heading);
     const tx = pose.x + nx * offset;

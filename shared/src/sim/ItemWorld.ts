@@ -41,7 +41,23 @@ export interface Inventory {
   pending: ItemId | null;
 }
 
-export type ProjectileKind = 'bomb' | 'lure' | 'blanket';
+export type ProjectileKind = 'bomb' | 'lure' | 'blanket' | 'bubble' | 'honey';
+
+/** 투사체 종류 → 아이템 */
+export function itemOfKind(kind: ProjectileKind): ItemId {
+  switch (kind) {
+    case 'bomb':
+      return 'cry-bomb';
+    case 'blanket':
+      return 'blanket';
+    case 'bubble':
+      return 'bubble-gun';
+    case 'honey':
+      return 'honey-pot';
+    default:
+      return 'snack-lure';
+  }
+}
 
 export interface ProjectileSpawn {
   pid: number;
@@ -61,12 +77,14 @@ export interface ProjectileSpawn {
 export interface ProjectileState extends ProjectileSpawn {
   age: number;
   active: boolean;
+  /** 꿀단지: 땅에 떨어져 웅덩이가 됐는지 */
+  landed: boolean;
 }
 
 export type ItemWorldEvent =
   | { type: 'pickup'; id: string; box: number }
   | { type: 'roulette-done'; id: string; item: ItemId }
-  | { type: 'use'; id: string; item: ItemId; spawn?: ProjectileSpawn; boostDuration?: number; shieldDuration?: number; friendDuration?: number; cloudTarget?: string }
+  | { type: 'use'; id: string; item: ItemId; spawn?: ProjectileSpawn; spawns?: ProjectileSpawn[]; boostDuration?: number; shieldDuration?: number; friendDuration?: number; magnetDuration?: number; cloudTarget?: string }
   | { type: 'cloud'; id: string; ownerId: string; active: boolean }
   | { type: 'hit'; id: string; by: string; kind: HitKind; duration: number; item: ItemId }
   | { type: 'shield-pop'; id: string; pushes: Array<{ id: string; vx: number; vz: number }> }
@@ -269,6 +287,41 @@ export class ItemWorld {
         this.events.push({ type: 'use', id: actor.id, item, friendDuration: ITEMS['friend-call'].duration });
         this.friendTimers.set(actor.id, ITEMS['friend-call'].duration);
         break;
+      case 'bubble-gun': {
+        // 부채꼴로 세 발
+        const spawns: ProjectileSpawn[] = [];
+        const n = ITEM_RULES.bubbleCount;
+        for (let i = 0; i < n; i++) {
+          const ang = actor.heading + (i - (n - 1) / 2) * ITEM_RULES.bubbleSpread;
+          const bx = Math.sin(ang);
+          const bz = Math.cos(ang);
+          const sp = Math.max(0, actor.speed) * 0.5 + ITEM_RULES.bubbleSpeed;
+          spawns.push(this.spawn('bubble', actor.id, actor.x + fx * 2.2, actor.y + 1.0, actor.z + fz * 2.2, bx * sp, 0, bz * sp, ITEM_RULES.bubbleLifeSec));
+        }
+        this.events.push({ type: 'use', id: actor.id, item, spawns });
+        break;
+      }
+      case 'honey-pot': {
+        // 카트 속도의 절반 + 투척 속도로 짧게 던진다 (약 1초 뒤 착지)
+        const sp = Math.max(0, actor.speed) * 0.5 + ITEM_RULES.honeyThrowSpeed;
+        const spawn = this.spawn('honey', actor.id, actor.x + fx * 2.2, actor.y + 1.0, actor.z + fz * 2.2, fx * sp, 5, fz * sp, ITEM_RULES.honeyLifeSec);
+        this.events.push({ type: 'use', id: actor.id, item, spawn });
+        break;
+      }
+      case 'magnet':
+        this.events.push({ type: 'use', id: actor.id, item, magnetDuration: ITEMS.magnet.duration });
+        break;
+      case 'rain-shower': {
+        // 나보다 앞 순위 전부에게 소나기 (보호막이면 터뜨리고, 무적이면 통과)
+        this.events.push({ type: 'use', id: actor.id, item });
+        for (const a of this.lastActors) {
+          if (a.id === actor.id || a.inactive || a.rank >= actor.rank) continue;
+          if (a.invulnerable) continue;
+          if (a.shielded) this.events.push({ type: 'shield-pop', id: a.id, pushes: this.popPushes(a, this.lastActors) });
+          else this.events.push({ type: 'hit', id: a.id, by: actor.id, kind: 'wet', duration: ITEMS['rain-shower'].duration, item });
+        }
+        break;
+      }
       default:
         this.events.push({ type: 'use', id: actor.id, item });
         break;
@@ -276,8 +329,8 @@ export class ItemWorld {
     return item;
   }
 
-  /** 진행 방향 기준 앞쪽(최대 range m)에서 가장 가까운 카트 */
-  private nearestAhead(actor: ItemActor, range: number): ItemActor | null {
+  /** 진행 방향 기준 앞쪽(최대 range m)에서 가장 가까운 카트 (자석 대상 찾기에도 쓴다) */
+  nearestAhead(actor: ItemActor, range: number): ItemActor | null {
     let best: ItemActor | null = null;
     let bestD = Infinity;
     const L = this.path.totalLength;
@@ -319,7 +372,7 @@ export class ItemWorld {
   /** 서버가 알려준 투사체를 그대로 만든다 (클라이언트 미러링) */
   spawnFrom(spawn: ProjectileSpawn): void {
     const p = this.allocate();
-    Object.assign(p, spawn, { age: 0, active: true });
+    Object.assign(p, spawn, { age: 0, active: true, landed: false });
     this.nextPid = Math.max(this.nextPid, spawn.pid + 1);
   }
 
@@ -338,13 +391,14 @@ export class ItemWorld {
     p.life = life;
     p.age = 0;
     p.active = true;
+    p.landed = false;
     return { pid: p.pid, kind, ownerId, x, y, z, vx, vy, vz, life };
   }
 
   private allocate(): ProjectileState {
     let p = this.projectiles.find((q) => !q.active);
     if (!p) {
-      p = { pid: 0, kind: 'bomb', ownerId: '', x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, life: 0, age: 0, active: false };
+      p = { pid: 0, kind: 'bomb', ownerId: '', x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, life: 0, age: 0, active: false, landed: false };
       this.projectiles.push(p);
     }
     delete p.targetId;
@@ -457,6 +511,33 @@ export class ItemWorld {
         const owner = actors.find((a) => a.id === p.ownerId);
         const idx = this.path.nearestIndex(p.x, p.z, owner?.pathIndex, 80);
         if (Math.abs(this.path.lateralOffset(p.x, p.z, idx)) > this.halfWidth + 3) p.life = 0;
+      } else if (p.kind === 'bubble') {
+        // 둥실 떠서 직진, 벽 밖이면 터진다
+        p.x += p.vx * dt;
+        p.z += p.vz * dt;
+        p.y += Math.sin(p.age * 6) * 0.4 * dt;
+        const owner = actors.find((a) => a.id === p.ownerId);
+        const idx = this.path.nearestIndex(p.x, p.z, owner?.pathIndex, 60);
+        if (Math.abs(this.path.lateralOffset(p.x, p.z, idx)) > this.halfWidth + 0.3) p.life = 0;
+      } else if (p.kind === 'honey' && !p.landed) {
+        p.vy -= 9 * dt;
+        p.x += p.vx * dt;
+        p.y += p.vy * dt;
+        p.z += p.vz * dt;
+        const owner = actors.find((a) => a.id === p.ownerId);
+        const idx = this.path.nearestIndex(p.x, p.z, owner?.pathIndex, 60);
+        const sm = this.path.samples[idx]!;
+        const lat = this.path.lateralOffset(p.x, p.z, idx);
+        const edge = this.halfWidth - 0.5;
+        if (Math.abs(lat) > edge || p.y <= 0.35 + sm.y) {
+          // 착지 → 웅덩이. 도로 밖으로 나가면 가장자리에 떨어뜨린다
+          const clamped = Math.max(-edge, Math.min(edge, lat));
+          p.x = sm.x + sm.nx * clamped;
+          p.z = sm.z + sm.nz * clamped;
+          p.landed = true;
+          p.y = sm.y + 0.3;
+          p.vx = p.vy = p.vz = 0;
+        }
       } else if (p.kind === 'bomb') {
         p.vy -= 9 * dt;
         p.x += p.vx * dt;
@@ -487,35 +568,45 @@ export class ItemWorld {
             }
           }
         }
-        // 카트 적중
-        const radius = p.kind === 'bomb' ? ITEM_RULES.bombHitRadius : p.kind === 'blanket' ? ITEM_RULES.blanketHitRadius : ITEM_RULES.lureHitRadius;
-        for (const a of actors) {
-          if (p.life <= 0) break;
-          if (a.inactive || justHit.has(a.id)) continue;
-          if (a.id === p.ownerId && (p.kind === 'blanket' || p.age < (p.kind === 'bomb' ? 0.4 : 1.5))) continue;
-          if (p.kind === 'blanket' && p.targetId && a.id !== p.targetId) continue;
-          const dx = a.x - p.x;
-          const dz = a.z - p.z;
-          if (dx * dx + dz * dz > radius * radius) continue;
-          if (a.invulnerable) break; // 무적이면 통과
-          if (a.shielded) {
-            this.events.push({ type: 'shield-pop', id: a.id, pushes: this.popPushes(a, actors) });
+        // 카트 적중 (꿀은 착지한 뒤에만, 맞아도 사라지지 않는다)
+        const radius =
+          p.kind === 'bomb' ? ITEM_RULES.bombHitRadius : p.kind === 'blanket' ? ITEM_RULES.blanketHitRadius : p.kind === 'bubble' ? ITEM_RULES.bubbleHitRadius : p.kind === 'honey' ? ITEM_RULES.honeyRadius : ITEM_RULES.lureHitRadius;
+        const persistent = p.kind === 'honey';
+        if (p.kind !== 'honey' || p.landed) {
+          for (const a of actors) {
+            if (p.life <= 0) break;
+            if (a.inactive || justHit.has(a.id)) continue;
+            if (a.id === p.ownerId && (p.kind === 'blanket' || p.age < (p.kind === 'bomb' || p.kind === 'bubble' ? 0.4 : 1.5))) continue;
+            if (p.kind === 'blanket' && p.targetId && a.id !== p.targetId) continue;
+            const dx = a.x - p.x;
+            const dz = a.z - p.z;
+            if (dx * dx + dz * dz > radius * radius) continue;
+            if (a.invulnerable) {
+              if (persistent) continue;
+              break; // 무적이면 통과
+            }
+            if (a.shielded) {
+              if (persistent) continue; // 꿀 위는 보호막이면 그냥 지나간다
+              this.events.push({ type: 'shield-pop', id: a.id, pushes: this.popPushes(a, actors) });
+              justHit.add(a.id);
+              p.life = 0;
+              break;
+            }
+            const kind: HitKind = p.kind === 'bomb' ? 'cry' : p.kind === 'blanket' ? 'blanket' : p.kind === 'bubble' ? 'float' : p.kind === 'honey' ? 'sticky' : 'eat';
+            const item = itemOfKind(p.kind);
+            this.events.push({ type: 'hit', id: a.id, by: p.ownerId, kind, duration: ITEMS[item].duration, item });
             justHit.add(a.id);
-            p.life = 0;
-            break;
+            if (!persistent) {
+              p.life = 0;
+              break;
+            }
           }
-          const kind: HitKind = p.kind === 'bomb' ? 'cry' : p.kind === 'blanket' ? 'blanket' : 'eat';
-          const item: ItemId = p.kind === 'bomb' ? 'cry-bomb' : p.kind === 'blanket' ? 'blanket' : 'snack-lure';
-          this.events.push({ type: 'hit', id: a.id, by: p.ownerId, kind, duration: ITEMS[item].duration, item });
-          justHit.add(a.id);
-          p.life = 0;
-          break;
         }
       }
 
       if (p.life <= 0) {
         p.active = false;
-        this.events.push({ type: 'projectile-gone', pid: p.pid, ownerId: p.ownerId, item: p.kind === 'bomb' ? 'cry-bomb' : p.kind === 'blanket' ? 'blanket' : 'snack-lure' });
+        this.events.push({ type: 'projectile-gone', pid: p.pid, ownerId: p.ownerId, item: itemOfKind(p.kind) });
       }
     }
   }

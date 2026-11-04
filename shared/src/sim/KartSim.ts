@@ -39,7 +39,7 @@ export interface KartEvents {
 }
 
 /** 피격 종류: 울음(감속+조향 흔들림) / 냠냠(정지) / 이불(조향 둔화+감속) / 꽉 안기(감속) / 졸음(짧은 감속) */
-export type HitKind = 'cry' | 'eat' | 'blanket' | 'hug' | 'nap';
+export type HitKind = 'cry' | 'eat' | 'blanket' | 'hug' | 'nap' | 'float' | 'sticky' | 'wet';
 
 export class KartSim {
   x = 0;
@@ -90,6 +90,18 @@ export class KartSim {
   napTimer = 0;
   /** 친구 소환: 무적 + 앞 방해물 제거 (연출용 타이머) */
   friendTimer = 0;
+  /** 둥둥 (비눗방울 총) */
+  floatTimer = 0;
+  /** 끈적 (꿀 웅덩이) */
+  stickyTimer = 0;
+  /** 미끌 (소나기) */
+  wetTimer = 0;
+  /** 자석: 앞 차에게 끌려감 */
+  magnetTimer = 0;
+  /** 자석 대상 위치 (외부에서 매 스텝 갱신, 없으면 hasTarget=false) */
+  magnetTx = 0;
+  magnetTz = 0;
+  magnetHasTarget = false;
   /** 트랙 기믹: 이번 스텝의 바닥 그립 배율 (빙판 0.5 등). 매 스텝 외부에서 설정, 기본 1 */
   gripMult = 1;
   /** 트랙 기믹: 이번 스텝의 최고 속도 배율 (웅덩이 등). 매 스텝 외부에서 설정, 기본 1 */
@@ -147,6 +159,10 @@ export class KartSim {
     if (this.blanketTimer > 0) max *= ITEM_RULES.blanketSpeedMult;
     if (this.hugTimer > 0) max *= ITEM_RULES.hugSpeedMult;
     if (this.napTimer > 0) max *= ITEM_RULES.napSpeedMult;
+    if (this.floatTimer > 0) max *= ITEM_RULES.floatSpeedMult;
+    if (this.stickyTimer > 0) max *= ITEM_RULES.stickySpeedMult;
+    if (this.wetTimer > 0) max *= ITEM_RULES.wetSpeedMult;
+    if (this.magnetTimer > 0 && this.magnetHasTarget) max *= ITEM_RULES.magnetSpeedMult;
     max *= this.surfaceSpeedMult;
     return max;
   }
@@ -165,6 +181,28 @@ export class KartSim {
 
   get friendActive(): boolean {
     return this.friendTimer > 0;
+  }
+
+  get floating(): boolean {
+    return this.floatTimer > 0;
+  }
+
+  get sticky(): boolean {
+    return this.stickyTimer > 0;
+  }
+
+  get wet(): boolean {
+    return this.wetTimer > 0;
+  }
+
+  get magnetActive(): boolean {
+    return this.magnetTimer > 0;
+  }
+
+  /** 자석 켜기 (대상은 매 스텝 magnetTx/Tz 로 지정) */
+  activateMagnet(duration: number): void {
+    this.magnetTimer = duration;
+    this.magnetHasTarget = false;
   }
 
   /** 친구 소환: 잠시 무적 + 부스트 */
@@ -233,6 +271,17 @@ export class KartSim {
         this.napTimer = duration;
         this.invulnTimer = Math.min(this.invulnTimer, duration);
         break;
+      case 'float':
+        this.floatTimer = duration;
+        break;
+      case 'sticky':
+        // 웅덩이 안에 있는 동안 계속 끈적해야 하므로 무적은 짧게
+        this.stickyTimer = duration;
+        this.invulnTimer = Math.min(this.invulnTimer, ITEM_RULES.stickyReHitSec);
+        break;
+      case 'wet':
+        this.wetTimer = duration;
+        break;
       default:
         break;
     }
@@ -275,6 +324,10 @@ export class KartSim {
     this.hugTimer = 0;
     this.napTimer = 0;
     this.friendTimer = 0;
+    this.floatTimer = 0;
+    this.stickyTimer = 0;
+    this.wetTimer = 0;
+    this.magnetTimer = 0;
     this.pushX = 0;
     this.pushZ = 0;
     this.flowX = 0;
@@ -324,6 +377,13 @@ export class KartSim {
     if (this.hugTimer > 0) this.hugTimer = Math.max(0, this.hugTimer - dt);
     if (this.napTimer > 0) this.napTimer = Math.max(0, this.napTimer - dt);
     if (this.friendTimer > 0) this.friendTimer = Math.max(0, this.friendTimer - dt);
+    if (this.floatTimer > 0) this.floatTimer = Math.max(0, this.floatTimer - dt);
+    if (this.stickyTimer > 0) this.stickyTimer = Math.max(0, this.stickyTimer - dt);
+    if (this.wetTimer > 0) this.wetTimer = Math.max(0, this.wetTimer - dt);
+    if (this.magnetTimer > 0) this.magnetTimer = Math.max(0, this.magnetTimer - dt);
+    // 소나기·끈적: 그립이 준다 (기믹 배율과 같은 경로)
+    if (this.wetTimer > 0) this.gripMult = Math.min(this.gripMult, ITEM_RULES.wetGrip);
+    if (this.stickyTimer > 0) this.gripMult = Math.min(this.gripMult, ITEM_RULES.stickyGrip);
     if (this.blanketTimer > 0) {
       this.blanketTimer = Math.max(0, this.blanketTimer - dt);
       // 드리프트 연타로 빨리 벗기기
@@ -341,8 +401,14 @@ export class KartSim {
     let steer = canControl ? clamp(input.steer, -1, 1) : 0;
     // 울음: 조향이 흔들린다
     if (this.cryTimer > 0 && canControl) steer = clamp(steer + Math.sin(this.effectTime * 9) * ITEM_RULES.cryWobble, -1, 1);
-    // 이불: 조향이 둔하다. 빙판 등: 그립이 줄면 조향도 준다
-    const steerMult = (this.blanketTimer > 0 ? ITEM_RULES.blanketSteerMult : 1) * (0.45 + 0.55 * this.gripMult);
+    // 자석: 대상 쪽으로 조향을 보정한다 (오른쪽 회전 = heading 감소 → 원하는 회전 = -오차)
+    if (this.magnetTimer > 0 && this.magnetHasTarget && canControl) {
+      const desired = Math.atan2(this.magnetTx - this.x, this.magnetTz - this.z);
+      const err = wrapAngle(desired - this.heading);
+      steer = clamp(steer * 0.35 + clamp(-err * ITEM_RULES.magnetSteer, -1, 1) * 0.65, -1, 1);
+    }
+    // 이불: 조향이 둔하다. 둥둥: 공중이라 조향이 거의 안 듣는다. 빙판 등: 그립이 줄면 조향도 준다
+    const steerMult = (this.blanketTimer > 0 ? ITEM_RULES.blanketSteerMult : 1) * (this.floatTimer > 0 ? ITEM_RULES.floatSteerMult : 1) * (0.45 + 0.55 * this.gripMult);
     const driftHeld = canControl && input.drift;
     const absSpeed = Math.abs(this.speed);
 

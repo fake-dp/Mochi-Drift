@@ -13,11 +13,13 @@ import {
   MeshToonMaterial,
   Object3D,
   SphereGeometry,
+  TorusGeometry,
 } from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { CharacterDef } from '@shared/data/characters';
 import type { KartSim } from '@shared/sim/KartSim';
 import { getSkin, type KartSkin } from '@shared/data/skins';
+import { ITEM_RULES } from '@shared/data/items';
 
 /**
  * 코드 생성 카트 + 캐릭터 모델 (떡 모양 카트 위의 동글한 친구).
@@ -115,6 +117,10 @@ export class KartView {
   private readonly zz: Mesh;
   private readonly mouth: Mesh;
   private readonly lids: Mesh;
+  private readonly floatBubble: Mesh;
+  private readonly honeyDrips: Mesh;
+  private readonly rainDrops: Mesh;
+  private readonly magnetMark: Mesh;
   /** 표정: 대기/부스트/피격/역전/1등/꼴찌 (기획서 §3) */
   expression: Expression = 'idle';
   private expressionTimer = 0;
@@ -224,8 +230,42 @@ export class KartView {
     this.lids = new Mesh(lidGeom, new MeshToonMaterial({ color: character.color }));
     this.lids.visible = false;
     this.mochi.add(this.lids);
-    this.body.add(bodyMesh, this.mochi, this.wheels, this.flames, this.blanket, this.zz);
-    this.root.add(this.body, this.shield);
+    // 새 아이템 상태 표시: 둥둥 비눗방울 / 꿀 방울 / 빗방울 / 자석
+    this.floatBubble = new Mesh(sharedShieldGeom, new MeshToonMaterial({ color: '#d6f4ff', transparent: true, opacity: 0.4, depthWrite: false }));
+    this.floatBubble.position.y = 0.9;
+    this.floatBubble.scale.setScalar(0.85);
+    this.floatBubble.visible = false;
+    const drips = mergeGeometries(
+      [
+        [-0.7, 0.15, 0.5],
+        [0.75, 0.1, -0.3],
+        [0.1, 0.12, -0.8],
+      ].map(([x, y, z]) => {
+        const g = new SphereGeometry(0.16, 8, 6);
+        g.translate(x!, y!, z!);
+        return g;
+      }),
+      false,
+    );
+    this.honeyDrips = new Mesh(drips, new MeshToonMaterial({ color: '#ffc14d' }));
+    this.honeyDrips.visible = false;
+    const rain = mergeGeometries(
+      Array.from({ length: 6 }, (_, i) => {
+        const g = new BoxGeometry(0.06, 0.3, 0.06);
+        g.translate(Math.cos(i * 1.05) * 0.9, 2.1 + (i % 3) * 0.35, Math.sin(i * 1.05) * 0.9);
+        return g;
+      }),
+      false,
+    );
+    this.rainDrops = new Mesh(rain, new MeshToonMaterial({ color: '#8ec5ff' }));
+    this.rainDrops.visible = false;
+    const magnetGeom = new TorusGeometry(0.32, 0.1, 8, 14, Math.PI);
+    magnetGeom.rotateZ(Math.PI);
+    this.magnetMark = new Mesh(magnetGeom, new MeshToonMaterial({ color: '#ff6b6b' }));
+    this.magnetMark.position.set(0, 2.1, 0);
+    this.magnetMark.visible = false;
+    this.body.add(bodyMesh, this.mochi, this.wheels, this.flames, this.blanket, this.zz, this.honeyDrips, this.rainDrops, this.magnetMark);
+    this.root.add(this.body, this.shield, this.floatBubble);
     this.root.rotation.order = 'YXZ';
   }
 
@@ -383,6 +423,22 @@ export class KartView {
       this.zz.position.y = 2.0 + ((this.time * 0.8) % 0.6);
       this.zz.rotation.y += dt * 2;
     }
+
+    // 둥둥: 카트가 떠오르고 비눗방울에 싸인다
+    const lift = sim.floating ? ITEM_RULES.floatHeight * Math.min(1, sim.floatTimer / 0.3 + 0.2) + Math.sin(this.time * 5) * 0.12 : 0;
+    this.body.position.y = lift;
+    this.floatBubble.visible = sim.floating;
+    if (sim.floating) {
+      this.floatBubble.position.y = 0.9 + lift;
+      const w = 1 + Math.sin(this.time * 7) * 0.05;
+      this.floatBubble.scale.set(0.85 * w, 0.85 / w, 0.85 * w);
+    }
+    this.honeyDrips.visible = sim.sticky;
+    if (sim.sticky) this.honeyDrips.position.y = -0.1 + Math.sin(this.time * 3) * 0.05;
+    this.rainDrops.visible = sim.wet;
+    if (sim.wet) this.rainDrops.position.y = -((this.time * 2.5) % 0.6);
+    this.magnetMark.visible = sim.magnetActive;
+    if (sim.magnetActive) this.magnetMark.rotation.y = this.time * 4;
 
     // 불꽃
     this.flames.visible = sim.boosting;

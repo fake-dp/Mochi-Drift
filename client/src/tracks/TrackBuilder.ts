@@ -19,6 +19,8 @@ import {
   Vector3,
 } from 'three';
 import type { TrackData, TrackPath } from '@shared/track';
+import { Decor } from './Decor';
+import { hashString, mulberry32 } from './random';
 
 /** Rapier 트라이메시 콜라이더용 데이터 */
 export interface ColliderMesh {
@@ -32,6 +34,58 @@ export interface BuiltTrack {
   walls: ColliderMesh | null;
   /** 지오메트리 샘플 간격 (m) */
   stride: number;
+  /** 장식 (애니메이션은 update 로) */
+  decor: Decor;
+}
+
+/**
+ * 코너 뱅킹: 샘플마다 좌우 기울기(높이/옆거리). 오른쪽 코너(heading 감소)면 왼쪽(바깥, +lateral)이 올라간다.
+ * y 오프셋 = slope[i] × lateral
+ */
+export class Banking {
+  readonly slope: Float32Array;
+
+  constructor(path: TrackPath, maxAngle: number) {
+    const n = path.count;
+    this.slope = new Float32Array(n);
+    if (maxAngle <= 0) return;
+    const maxSlope = Math.tan(maxAngle);
+    // 반지름 35 m 코너에서 최대 경사
+    const gain = maxSlope / (1 / 35);
+    const raw = new Float32Array(n);
+    for (let i = 0; i < n; i++) {
+      const a = path.samples[(i - 1 + n) % n]!;
+      const b = path.samples[(i + 1) % n]!;
+      let dh = Math.atan2(b.tx, b.tz) - Math.atan2(a.tx, a.tz);
+      while (dh > Math.PI) dh -= Math.PI * 2;
+      while (dh < -Math.PI) dh += Math.PI * 2;
+      const curvature = dh / (2 * path.spacing);
+      raw[i] = Math.max(-maxSlope, Math.min(maxSlope, -curvature * gain));
+    }
+    // 두 번 박스 필터로 부드럽게 (약 12 m 창)
+    const win = Math.max(1, Math.round(6 / path.spacing));
+    let cur = raw;
+    for (let pass = 0; pass < 2; pass++) {
+      const out = new Float32Array(n);
+      for (let i = 0; i < n; i++) {
+        let sum = 0;
+        for (let k = -win; k <= win; k++) sum += cur[(i + k + n) % n]!;
+        out[i] = sum / (win * 2 + 1);
+      }
+      cur = out;
+    }
+    this.slope.set(cur);
+  }
+
+  at(sampleIndex: number, lateral: number): number {
+    return this.slope[sampleIndex]! * lateral;
+  }
+}
+
+/** 다리 구간인지 */
+function onBridge(data: TrackData, path: TrackPath, sampleIndex: number): boolean {
+  const f = path.samples[sampleIndex]!.dist / path.totalLength;
+  return (data.bridges ?? []).some((b) => f >= b.from && f <= b.to);
 }
 
 const CURB_WIDTH = 0.9;
@@ -54,6 +108,7 @@ export function buildTrack(data: TrackData, path: TrackPath, opts: { shadows: bo
   const idx: number[] = [];
   for (let i = 0; i < path.count; i += stride) idx.push(i);
   const n = idx.length;
+  const bank = new Banking(path, data.banking ?? 0);
 
   // --- 바닥(잔디) ---
   const ground = new Mesh(new PlaneGeometry(700, 700), new MeshToonMaterial({ color: data.colors.ground }));
@@ -63,26 +118,57 @@ export function buildTrack(data: TrackData, path: TrackPath, opts: { shadows: bo
   group.add(ground);
 
   // --- 도로 리본 ---
-  const road = buildRibbon(path, idx, -halfW, halfW, ROAD_LIFT, null);
+  const road = buildRibbon(path, idx, -halfW, halfW, ROAD_LIFT, null, bank);
   const roadMesh = new Mesh(road.geometry, new MeshToonMaterial({ color: data.colors.road }));
   roadMesh.receiveShadow = opts.shadows;
   group.add(roadMesh);
 
   // --- 갓길(경사면): 도로가 바닥보다 높은 곳은 흙 비탈로 내려온다 ---
   const elevated = path.samples.some((s) => Math.abs(s.y - data.groundY) > 0.3);
+  const bridgeAt = (i: number): boolean => onBridge(data, path, idx[i]!);
   if (elevated) {
     const slopeColor = new Color(data.colors.ground).lerp(new Color(data.colors.road), 0.35);
-    const shL = buildSlope(path, idx, halfW + WALL_OFFSET + 0.3, halfW + 9, data.groundY, slopeColor);
-    const shR = buildSlope(path, idx, -(halfW + WALL_OFFSET + 0.3), -(halfW + 9), data.groundY, slopeColor);
+    const shL = buildSlope(path, idx, halfW + WALL_OFFSET + 0.3, halfW + 9, data.groundY, slopeColor, bank, bridgeAt);
+    const shR = buildSlope(path, idx, -(halfW + WALL_OFFSET + 0.3), -(halfW + 9), data.groundY, slopeColor, bank, bridgeAt);
     const shMesh = new Mesh(mergeGeometries([shL, shR]), new MeshToonMaterial({ vertexColors: true }));
     shMesh.receiveShadow = opts.shadows;
     group.add(shMesh);
   }
+  // --- 다리: 기둥 + 바닥판 (흙 비탈 대신) ---
+  if (data.bridges?.length) {
+    const pillarGeom = new BoxGeometry(1.2, 1, 1.2);
+    pillarGeom.translate(0, 0.5, 0);
+    const spots: Array<{ x: number; z: number; y: number }> = [];
+    for (const b of data.bridges) {
+      const len = (b.to - b.from) * path.totalLength;
+      const count = Math.max(2, Math.round(len / 7));
+      for (let i = 0; i <= count; i++) {
+        const si = path.indexAtDist((b.from + ((b.to - b.from) * i) / count) * path.totalLength);
+        const sm = path.samples[si]!;
+        for (const side of [1, -1]) spots.push({ x: sm.x + sm.nx * side * (halfW - 1.5), z: sm.z + sm.nz * side * (halfW - 1.5), y: sm.y + bank.at(si, side * (halfW - 1.5)) });
+      }
+    }
+    const pillars = new InstancedMesh(pillarGeom, new MeshToonMaterial({ color: data.colors.wall }), spots.length);
+    const d = new Object3D();
+    spots.forEach((sp, i) => {
+      d.position.set(sp.x, data.groundY - 0.5, sp.z);
+      d.scale.set(1, Math.max(0.5, sp.y - data.groundY + 0.4), 1);
+      d.rotation.set(0, 0, 0);
+      d.updateMatrix();
+      pillars.setMatrixAt(i, d.matrix);
+    });
+    pillars.castShadow = opts.shadows;
+    group.add(pillars);
+    // 다리 아래 바닥판 (옆에서 봤을 때 두께)
+    const deck = buildRibbon(path, idx, -halfW - 0.4, halfW + 0.4, -0.6, null, bank);
+    const deckMesh = new Mesh(deck.geometry, new MeshToonMaterial({ color: new Color(data.colors.wall).lerp(new Color('#3b2f3f'), 0.25), side: 2 }));
+    group.add(deckMesh);
+  }
 
   // --- 연석 (양쪽, 번갈아 색) ---
   const curbColors = [new Color(data.colors.curbA), new Color(data.colors.curbB)];
-  const curbL = buildRibbon(path, idx, halfW - CURB_WIDTH, halfW + 0.15, ROAD_LIFT + 0.03, curbColors);
-  const curbR = buildRibbon(path, idx, -halfW - 0.15, -halfW + CURB_WIDTH, ROAD_LIFT + 0.03, curbColors);
+  const curbL = buildRibbon(path, idx, halfW - CURB_WIDTH, halfW + 0.15, ROAD_LIFT + 0.03, curbColors, bank);
+  const curbR = buildRibbon(path, idx, -halfW - 0.15, -halfW + CURB_WIDTH, ROAD_LIFT + 0.03, curbColors, bank);
   const curbGeom = mergeGeometries([curbL.geometry, curbR.geometry]);
   const curbMesh = new Mesh(curbGeom, new MeshToonMaterial({ vertexColors: true }));
   curbMesh.receiveShadow = opts.shadows;
@@ -119,7 +205,7 @@ export function buildTrack(data: TrackData, path: TrackPath, opts: { shadows: bo
         const bx = b.x + b.nx * off;
         const bz = b.z + b.nz * off;
         const len = Math.hypot(bx - ax, bz - az);
-        pos.set((ax + bx) / 2, (a.y + b.y) / 2, (az + bz) / 2);
+        pos.set((ax + bx) / 2, (a.y + b.y) / 2 + bank.at(idx[i]!, off), (az + bz) / 2);
         // 상자의 x축이 구간 방향(sin φ, cos φ)을 향하도록: θ = φ − π/2
         quat.setFromAxisAngle(up, Math.atan2(bx - ax, bz - az) - Math.PI / 2);
         scale.set(len * 1.04, 1, 1);
@@ -129,11 +215,48 @@ export function buildTrack(data: TrackData, path: TrackPath, opts: { shadows: bo
     }
     wallMesh.instanceMatrix.needsUpdate = true;
     group.add(wallMesh);
-    walls = buildWallCollider(path, idx, halfW + WALL_OFFSET - WALL_THICKNESS / 2, data.wallHeight, (i, side) => gapAt(i, side));
+    walls = buildWallCollider(path, idx, halfW + WALL_OFFSET - WALL_THICKNESS / 2, data.wallHeight, (i, side) => gapAt(i, side), bank);
   }
 
   // --- 기믹 정적 표시: 지름길 흙길, 빙판, 컨베이어, 중력 반전 구간, 웅덩이, 지붕 ---
-  addStaticHazards(group, data, path, idx, halfW, opts.shadows);
+  addStaticHazards(group, data, path, idx, halfW, opts.shadows, bank);
+  // --- 부스트 패드: 화살표 무늬 띠 (Instanced) ---
+  const pads = data.boostPads ?? [];
+  if (pads.length) {
+    const chevron = new BoxGeometry(0.5, 0.06, 1.6);
+    chevron.translate(0, 0.07, 0);
+    const per = 3;
+    const padMesh = new InstancedMesh(chevron, new MeshToonMaterial({ color: '#ffa94d', emissive: new Color('#ff7a1a'), emissiveIntensity: 0.6 }), pads.length * per * 4);
+    const d = new Object3D();
+    const pose = { x: 0, y: 0, z: 0, heading: 0 };
+    let k = 0;
+    for (const pad of pads) {
+      const w = pad.width ?? halfW * 2 - 2;
+      const c = pad.lateral ?? 0;
+      const si = path.indexAtDist(pad.at * path.totalLength);
+      path.poseAt(pad.at * path.totalLength, pose);
+      const nx = Math.cos(pose.heading);
+      const nz = -Math.sin(pose.heading);
+      const fx = Math.sin(pose.heading);
+      const fz = Math.cos(pose.heading);
+      const cols = Math.max(1, Math.round(w / 2.2));
+      for (let r = 0; r < per; r++) {
+        for (let cidx = 0; cidx < cols && k < padMesh.count; cidx++) {
+          const lat = c - w / 2 + (w * (cidx + 0.5)) / cols;
+          const along = (r - 1) * 1.9;
+          for (const half of [-1, 1]) {
+            if (k >= padMesh.count) break;
+            d.position.set(pose.x + nx * (lat + half * 0.35) + fx * along, pose.y + ROAD_LIFT + bank.at(si, lat), pose.z + nz * (lat + half * 0.35) + fz * along);
+            d.rotation.set(0, pose.heading + half * 0.6, 0);
+            d.updateMatrix();
+            padMesh.setMatrixAt(k++, d.matrix);
+          }
+        }
+      }
+    }
+    padMesh.count = k;
+    group.add(padMesh);
+  }
 
   // --- 점프대: 도로 폭 전체에 걸친 낮은 쐐기 (발사 판정은 Race 가 진행도로) ---
   for (const pad of data.jumpPads ?? []) {
@@ -178,7 +301,11 @@ export function buildTrack(data: TrackData, path: TrackPath, opts: { shadows: bo
   // --- 소품: 나무·꽃 (Instanced) ---
   addProps(group, data, path, halfW, opts);
 
-  return { group, road: road.collider, walls, stride };
+  // --- 장식: 출발 게이트·관중석·풍선·테마 랜드마크·앰비언트 ---
+  const decor = new Decor(data, path, halfW, { shadows: opts.shadows, density: opts.propDensity * (data.decor?.density ?? 1) }, bank);
+  group.add(decor.group);
+
+  return { group, road: road.collider, walls, stride, decor };
 }
 
 interface Ribbon {
@@ -187,7 +314,7 @@ interface Ribbon {
 }
 
 /** 중심선 기준 [offA, offB] (왼쪽 +) 범위의 띠 지오메트리 */
-function buildRibbon(path: TrackPath, idx: number[], offA: number, offB: number, lift: number, altColors: Color[] | null): Ribbon {
+function buildRibbon(path: TrackPath, idx: number[], offA: number, offB: number, lift: number, altColors: Color[] | null, bank: Banking): Ribbon {
   const n = idx.length;
   const positions = new Float32Array(n * 2 * 3);
   const normals = new Float32Array(n * 2 * 3);
@@ -197,10 +324,10 @@ function buildRibbon(path: TrackPath, idx: number[], offA: number, offB: number,
     const s = path.samples[idx[i]!]!;
     const base = i * 6;
     positions[base] = s.x + s.nx * offA;
-    positions[base + 1] = s.y + lift;
+    positions[base + 1] = s.y + lift + bank.at(idx[i]!, offA);
     positions[base + 2] = s.z + s.nz * offA;
     positions[base + 3] = s.x + s.nx * offB;
-    positions[base + 4] = s.y + lift;
+    positions[base + 4] = s.y + lift + bank.at(idx[i]!, offB);
     positions[base + 5] = s.z + s.nz * offB;
     normals[base + 1] = 1;
     normals[base + 4] = 1;
@@ -238,7 +365,7 @@ function buildRibbon(path: TrackPath, idx: number[], offA: number, offB: number,
 }
 
 /** 도로 가장자리(offA, 도로 높이)에서 바깥(offB, 바닥 높이)으로 내려가는 비탈 띠 */
-function buildSlope(path: TrackPath, idx: number[], offA: number, offB: number, groundY: number, color: Color): BufferGeometry {
+function buildSlope(path: TrackPath, idx: number[], offA: number, offB: number, groundY: number, color: Color, bank: Banking, skip: (i: number) => boolean): BufferGeometry {
   const n = idx.length;
   const positions = new Float32Array(n * 2 * 3);
   const normals = new Float32Array(n * 2 * 3);
@@ -247,8 +374,10 @@ function buildSlope(path: TrackPath, idx: number[], offA: number, offB: number, 
   for (let i = 0; i < n; i++) {
     const s = path.samples[idx[i]!]!;
     const base = i * 6;
+    // 다리 구간은 비탈을 바닥 높이로 눌러 보이지 않게 한다
+    const bridge = skip(i);
     positions[base] = s.x + s.nx * offA;
-    positions[base + 1] = s.y - 0.05;
+    positions[base + 1] = bridge ? groundY - 0.06 : s.y - 0.05 + bank.at(idx[i]!, offA);
     positions[base + 2] = s.z + s.nz * offA;
     positions[base + 3] = s.x + s.nx * offB;
     positions[base + 4] = groundY - 0.05;
@@ -334,7 +463,7 @@ export function wallGapAt(data: TrackData, path: TrackPath, dist: number, side: 
   return false;
 }
 
-function buildWallCollider(path: TrackPath, idx: number[], off: number, height: number, gap: (i: number, side: number) => boolean): ColliderMesh {
+function buildWallCollider(path: TrackPath, idx: number[], off: number, height: number, gap: (i: number, side: number) => boolean, bank: Banking): ColliderMesh {
   const n = idx.length;
   const vertices = new Float32Array(2 * n * 2 * 3);
   const indices = new Uint32Array(2 * n * 6);
@@ -346,11 +475,12 @@ function buildWallCollider(path: TrackPath, idx: number[], off: number, height: 
       const v = (vBase + i * 2) * 3;
       const x = s.x + s.nx * off * sgn;
       const z = s.z + s.nz * off * sgn;
+      const by = bank.at(idx[i]!, off * sgn);
       vertices[v] = x;
-      vertices[v + 1] = s.y - 0.5;
+      vertices[v + 1] = s.y - 0.5 + by;
       vertices[v + 2] = z;
       vertices[v + 3] = x;
-      vertices[v + 4] = s.y + height;
+      vertices[v + 4] = s.y + height + by;
       vertices[v + 5] = z;
     }
     for (let i = 0; i < n; i++) {
@@ -384,7 +514,7 @@ function rangeIdx(path: TrackPath, idx: number[], from: number, to: number): num
 }
 
 /** 열린(닫히지 않은) 띠: 구간 오버레이용 */
-function buildOpenStrip(path: TrackPath, sub: number[], offA: number, offB: number, lift: number, color: Color, stripes = false): BufferGeometry | null {
+function buildOpenStrip(path: TrackPath, sub: number[], offA: number, offB: number, lift: number, color: Color, bank: Banking, stripes = false): BufferGeometry | null {
   const n = sub.length;
   if (n < 2) return null;
   const positions = new Float32Array(n * 2 * 3);
@@ -396,10 +526,10 @@ function buildOpenStrip(path: TrackPath, sub: number[], offA: number, offB: numb
     const s = path.samples[sub[i]!]!;
     const base = i * 6;
     positions[base] = s.x + s.nx * offA;
-    positions[base + 1] = s.y + lift;
+    positions[base + 1] = s.y + lift + bank.at(sub[i]!, offA);
     positions[base + 2] = s.z + s.nz * offA;
     positions[base + 3] = s.x + s.nx * offB;
-    positions[base + 4] = s.y + lift;
+    positions[base + 4] = s.y + lift + bank.at(sub[i]!, offB);
     positions[base + 5] = s.z + s.nz * offB;
     normals[base + 1] = 1;
     normals[base + 4] = 1;
@@ -429,7 +559,7 @@ function buildOpenStrip(path: TrackPath, sub: number[], offA: number, offB: numb
   return g;
 }
 
-function addStaticHazards(group: Group, data: TrackData, path: TrackPath, idx: number[], halfW: number, shadows: boolean): void {
+function addStaticHazards(group: Group, data: TrackData, path: TrackPath, idx: number[], halfW: number, shadows: boolean, bank: Banking): void {
   const overlays: BufferGeometry[] = [];
   const push = (g: BufferGeometry | null): void => {
     if (g) overlays.push(g);
@@ -439,18 +569,18 @@ function addStaticHazards(group: Group, data: TrackData, path: TrackPath, idx: n
     const sub = rangeIdx(path, idx, sc.from, sc.to);
     const a = sc.side * (sc.offset - sc.width / 2);
     const b = sc.side * (sc.offset + sc.width / 2);
-    push(buildOpenStrip(path, sub, Math.min(a, b), Math.max(a, b), ROAD_LIFT + 0.01, new Color('#c9a87a')));
+    push(buildOpenStrip(path, sub, Math.min(a, b), Math.max(a, b), ROAD_LIFT + 0.01, new Color('#c9a87a'), bank));
     // 도로와 이어지는 연결부
-    push(buildOpenStrip(path, sub, sc.side > 0 ? halfW : Math.min(a, b), sc.side > 0 ? Math.max(a, b) : -halfW, ROAD_LIFT + 0.005, new Color('#d4b48c')));
+    push(buildOpenStrip(path, sub, sc.side > 0 ? halfW : Math.min(a, b), sc.side > 0 ? Math.max(a, b) : -halfW, ROAD_LIFT + 0.005, new Color('#d4b48c'), bank));
   }
-  for (const ice of data.ice ?? []) push(buildOpenStrip(path, rangeIdx(path, idx, ice.from, ice.to), -halfW, halfW, ROAD_LIFT + 0.04, new Color('#cfeeff')));
+  for (const ice of data.ice ?? []) push(buildOpenStrip(path, rangeIdx(path, idx, ice.from, ice.to), -halfW, halfW, ROAD_LIFT + 0.04, new Color('#cfeeff'), bank));
   for (const cv of data.conveyors ?? []) {
     const side = cv.side ?? 0;
     const a = side === 0 ? -halfW : side > 0 ? 0.5 : -halfW;
     const b = side === 0 ? halfW : side > 0 ? halfW : -0.5;
-    push(buildOpenStrip(path, rangeIdx(path, idx, cv.from, cv.to), a, b, ROAD_LIFT + 0.04, new Color(cv.speed >= 0 ? '#8fd6a9' : '#f09a9a'), true));
+    push(buildOpenStrip(path, rangeIdx(path, idx, cv.from, cv.to), a, b, ROAD_LIFT + 0.04, new Color(cv.speed >= 0 ? '#8fd6a9' : '#f09a9a'), bank, true));
   }
-  for (const gf of data.gravityFlip ?? []) push(buildOpenStrip(path, rangeIdx(path, idx, gf.from, gf.to), -halfW, halfW, ROAD_LIFT + 0.04, new Color('#d9b8ff'), true));
+  for (const gf of data.gravityFlip ?? []) push(buildOpenStrip(path, rangeIdx(path, idx, gf.from, gf.to), -halfW, halfW, ROAD_LIFT + 0.04, new Color('#d9b8ff'), bank, true));
   if (overlays.length) {
     const mesh = new Mesh(mergeGeometries(overlays), new MeshToonMaterial({ vertexColors: true }));
     mesh.receiveShadow = shadows;
@@ -567,17 +697,6 @@ function makeCheckerTexture(): CanvasTexture {
   return tex;
 }
 
-/** 결정적 난수 (트랙마다 같은 배치) */
-function mulberry32(seed: number): () => number {
-  let a = seed >>> 0;
-  return () => {
-    a = (a + 0x6d2b79f5) >>> 0;
-    let t = a;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
 
 function addProps(group: Group, data: TrackData, path: TrackPath, halfW: number, opts: { shadows: boolean; propDensity: number }): void {
   const rand = mulberry32(hashString(data.id));
@@ -656,11 +775,3 @@ function addProps(group: Group, data: TrackData, path: TrackPath, halfW: number,
   group.add(flowerMesh);
 }
 
-function hashString(s: string): number {
-  let h = 2166136261;
-  for (let i = 0; i < s.length; i++) {
-    h ^= s.charCodeAt(i);
-    h = Math.imul(h, 16777619);
-  }
-  return h >>> 0;
-}

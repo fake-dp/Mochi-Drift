@@ -202,3 +202,86 @@ describe('ItemWorld 새 아이템 4종', () => {
     expect(w.activeProjectiles).toBe(0);
   });
 });
+
+describe('ItemWorld 추가 아이템 4종 (비눗방울 총·꿀단지·자석·소나기)', () => {
+  const setup = (item: 'bubble-gun' | 'honey-pot' | 'magnet' | 'rain-shower') => {
+    const w = new ItemWorld(path, data.width / 2, boxes);
+    w.register('a');
+    w.register('b');
+    w.register('c');
+    w.grant('a', item);
+    const s = path.samples[40]!;
+    const h = Math.atan2(s.tx, s.tz);
+    const a = actor('a', s.x, s.z, { heading: h, speed: 20, rank: 3 });
+    const t = path.samples[62]!;
+    const b = actor('b', t.x, t.z, { heading: h, rank: 2 });
+    const u = path.samples[10]!;
+    const c = actor('c', u.x, u.z, { heading: h, rank: 1 }); // 뒤에 있지만 순위는 1 (랩이 앞선 경우)
+    return { w, a, b, c };
+  };
+
+  it('비눗방울 총은 세 발을 부채꼴로 쏘고, 맞은 차는 float 피격', () => {
+    const { w, a, b, c } = setup('bubble-gun');
+    w.update(0.01, [a, b, c]);
+    expect(w.use(a, 3, 8)).toBe('bubble-gun');
+    const useEv = w.drainEvents()[0]!;
+    expect(useEv.type === 'use' && useEv.spawns?.length).toBe(ITEM_RULES.bubbleCount);
+    expect(w.activeProjectiles).toBe(3);
+    let hit = null;
+    for (let i = 0; i < 120 && !hit; i++) {
+      w.update(1 / 60, [a, b, c]);
+      hit = w.drainEvents().find((e) => e.type === 'hit') ?? null;
+    }
+    expect(hit).toMatchObject({ type: 'hit', id: 'b', kind: 'float', item: 'bubble-gun' });
+  });
+
+  it('꿀단지는 착지해 웅덩이가 되고, 위에 있는 동안 sticky 가 반복되며 사라지지 않는다', () => {
+    const { w, a, b, c } = setup('honey-pot');
+    w.update(0.01, [a, b, c]);
+    expect(w.use(a, 3, 8)).toBe('honey-pot');
+    w.drainEvents();
+    // 날아가는 동안은 적중 없음, 착지 후 웅덩이
+    let landed = null;
+    for (let i = 0; i < 120 && !landed; i++) {
+      w.update(1 / 60, [a, b, c]);
+      const p = w.projectiles.find((q) => q.active);
+      if (p?.landed) landed = p;
+    }
+    expect(landed).not.toBeNull();
+    expect(w.drainEvents().filter((e) => e.type === 'hit')).toHaveLength(0);
+    // 차 b 를 웅덩이 위에 올려 둔다 → sticky, 무적이 풀리면 또 sticky, 웅덩이는 남는다
+    const onPool = actor('b', landed!.x, landed!.z, { rank: 2 });
+    w.update(1 / 60, [a, onPool, c]);
+    expect(w.drainEvents().find((e) => e.type === 'hit')).toMatchObject({ id: 'b', kind: 'sticky', item: 'honey-pot' });
+    expect(w.activeProjectiles).toBe(1);
+    onPool.invulnerable = true;
+    w.update(1 / 60, [a, onPool, c]);
+    expect(w.drainEvents().filter((e) => e.type === 'hit')).toHaveLength(0);
+    onPool.invulnerable = false;
+    w.update(1 / 60, [a, onPool, c]);
+    expect(w.drainEvents().find((e) => e.type === 'hit')).toMatchObject({ id: 'b', kind: 'sticky' });
+    // 보호막이면 그냥 지나간다 (터지지 않음)
+    onPool.shielded = true;
+    w.update(1 / 60, [a, onPool, c]);
+    expect(w.drainEvents().filter((e) => e.type === 'hit' || e.type === 'shield-pop')).toHaveLength(0);
+  });
+
+  it('자석은 use 이벤트에 지속시간을 담고, 앞 차 찾기는 nearestAhead 로 한다', () => {
+    const { w, a, b, c } = setup('magnet');
+    w.update(0.01, [a, b, c]);
+    expect(w.use(a, 3, 8)).toBe('magnet');
+    expect(w.drainEvents()[0]).toMatchObject({ type: 'use', item: 'magnet', magnetDuration: 3 });
+    expect(w.nearestAhead(a, ITEM_RULES.magnetRange)?.id).toBe('b');
+  });
+
+  it('소나기는 나보다 앞 순위 전부에게 wet, 보호막은 터지고 무적은 통과', () => {
+    const { w, a, b, c } = setup('rain-shower');
+    c.shielded = true;
+    w.update(0.01, [a, b, c]);
+    expect(w.use(a, 3, 8)).toBe('rain-shower');
+    const evs = w.drainEvents();
+    expect(evs.find((e) => e.type === 'hit' && e.id === 'b')).toMatchObject({ kind: 'wet', item: 'rain-shower' });
+    expect(evs.find((e) => e.type === 'shield-pop' && e.id === 'c')).toBeTruthy();
+    expect(evs.find((e) => e.type === 'hit' && e.id === 'a')).toBeUndefined();
+  });
+});

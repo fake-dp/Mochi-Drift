@@ -43,7 +43,7 @@ export class PlayerKart {
   /** 지면에 닿아 있는지 (레이캐스트) */
   grounded = true;
   /** 주행 통계 (별 조건·튜토리얼 판정·스모크 테스트에 사용) */
-  readonly stats = { driftBoosts: 0, instantBoosts: 0, maxDriftLevel: 0, wallHits: 0, falls: 0, itemsUsed: 0, hitsTaken: 0, jumps: 0, pressHits: 0, hazardHits: 0, shortcutTaken: false, gaugeBoosts: 0 };
+  readonly stats = { driftBoosts: 0, instantBoosts: 0, maxDriftLevel: 0, wallHits: 0, falls: 0, itemsUsed: 0, hitsTaken: 0, jumps: 0, pressHits: 0, hazardHits: 0, shortcutTaken: false, gaugeBoosts: 0, boostPads: 0, bumperHits: 0 };
   /** 지면 법선 (경사 기울기 연출) */
   readonly groundNormal = new Vector3(0, 1, 0);
   private launchVy = 0;
@@ -61,6 +61,8 @@ export class PlayerKart {
   lateral = 0;
   /** 기믹 적용 훅: sim.step 직전에 호출 */
   surfaceHook: ((kart: PlayerKart, dt: number) => void) | null = null;
+  /** 젤리 범퍼에 튕겼을 때 (효과음·카메라) */
+  onBumper: (() => void) | null = null;
   /** 중력 반전 구간 안 (연출) */
   flipped = false;
   /** 지붕 아래인지 (낮잠 구름 해제, 기믹 시스템이 갱신) */

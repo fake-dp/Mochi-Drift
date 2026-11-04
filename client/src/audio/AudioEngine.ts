@@ -48,6 +48,8 @@ const THEMES: Record<TrackTheme | 'menu', Theme> = {
   toyroom: { bpm: 140, scale: [0, 2, 3, 7, 8], root: 59, melody: [0, 3, 7, 8, 7, 3, 0, -1, 2, 3, 7, 8, 7, 3, 2, -1], bass: [0, 0, 3, 3, 7, 7, 8, 8], wave: 'square' },
   storm: { bpm: 150, scale: [0, 2, 3, 5, 7, 10], root: 55, melody: [0, 3, 5, 7, 10, 7, 5, 3, 0, 3, 5, 7, 5, 3, 2, 0], bass: [0, 0, 0, 0, 5, 5, 3, 3], wave: 'sawtooth' },
   rainbow: { bpm: 132, scale: [0, 2, 4, 7, 9, 11, 12], root: 64, melody: [0, 2, 4, 7, 9, 11, 12, 9, 7, 4, 2, 0, 4, 7, 4, -1], bass: [0, 0, 9, 9, 7, 7, 5, 5], wave: 'triangle' },
+  farm: { bpm: 124, scale: [0, 2, 4, 5, 7, 9], root: 62, melody: [0, 0, 2, 4, 5, 4, 2, -1, 4, 4, 5, 7, 9, 7, 5, 4], bass: [0, 0, 7, 7, 5, 5, 7, 7], wave: 'square' },
+  harbor: { bpm: 108, scale: [0, 2, 3, 7, 10, 12], root: 57, melody: [0, 3, 7, 10, 7, 3, 0, -1, 2, 3, 7, 12, 10, 7, 3, -1], bass: [0, 0, 10, 10, 7, 7, 3, 3], wave: 'triangle' },
 };
 
 function midiHz(n: number): number {

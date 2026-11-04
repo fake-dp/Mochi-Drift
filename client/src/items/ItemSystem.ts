@@ -1,4 +1,4 @@
-import { BoxGeometry, Color, Group, Mesh, MeshToonMaterial, SphereGeometry } from 'three';
+import { BoxGeometry, Color, CylinderGeometry, Group, Mesh, MeshToonMaterial, SphereGeometry } from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { ITEM_RULES, type ItemId } from '@shared/data/items';
 import { ItemWorld, type ItemActor, type ItemWorldEvent, type ProjectileSpawn, type ProjectileState, type BoxPos, type Inventory } from '@shared/sim/ItemWorld';
@@ -63,6 +63,11 @@ export class ItemSystem {
   private readonly friendGeom;
   private readonly friendMat = new MeshToonMaterial({ color: new Color('#9fd39a') });
   private readonly friendMeshes = new Map<string, Mesh>();
+  private readonly bubbleGeom = new SphereGeometry(0.7, 12, 10);
+  private readonly bubbleMat = new MeshToonMaterial({ color: new Color('#d6f4ff'), transparent: true, opacity: 0.55, depthWrite: false });
+  private readonly honeyJarGeom;
+  private readonly honeyPoolGeom;
+  private readonly honeyMat = new MeshToonMaterial({ color: new Color('#ffc14d') });
 
   constructor(
     path: TrackPath,
@@ -92,6 +97,12 @@ export class ItemSystem {
     this.cloudGeom = mergeGeometries([c1, c2, c3], false);
     // 친구: 작은 동글이
     this.friendGeom = new SphereGeometry(0.5, 12, 10);
+    // 꿀단지(날아갈 때) / 꿀 웅덩이(착지 후)
+    const jar = new CylinderGeometry(0.42, 0.5, 0.7, 10);
+    const lid = new CylinderGeometry(0.3, 0.3, 0.16, 10);
+    lid.translate(0, 0.42, 0);
+    this.honeyJarGeom = mergeGeometries([jar, lid], false);
+    this.honeyPoolGeom = new CylinderGeometry(ITEM_RULES.honeyRadius, ITEM_RULES.honeyRadius * 0.85, 0.12, 20);
   }
 
   register(kart: ItemKart): void {
@@ -184,6 +195,7 @@ export class ItemSystem {
     switch (ev.type) {
       case 'use':
         if (ev.spawn) this.world.spawnFrom(ev.spawn);
+        if (ev.spawns) for (const sp of ev.spawns) this.world.spawnFrom(sp);
         break;
       case 'projectile-gone':
         this.world.removeProjectile(ev.pid);
@@ -206,6 +218,17 @@ export class ItemSystem {
     this.boxes.update(dt);
     const actors = karts.map((k) => this.actorOf(k));
     this.world.update(dt, actors, this.authoritative);
+    // 자석: 앞 차를 매 스텝 찾아 KartSim 에 알려 준다 (멀티에서도 자기 카트는 로컬로 끌린다)
+    for (let i = 0; i < karts.length; i++) {
+      const k = karts[i]!;
+      if (!k.sim.magnetActive) continue;
+      const target = this.world.nearestAhead(actors[i]!, ITEM_RULES.magnetRange);
+      k.sim.magnetHasTarget = target !== null;
+      if (target) {
+        k.sim.magnetTx = target.x;
+        k.sim.magnetTz = target.z;
+      }
+    }
     if (this.authoritative) for (const ev of this.world.drainEvents()) this.handleEvent(ev);
     else this.world.drainEvents();
     this.syncProjectileMeshes(dt);
@@ -238,15 +261,18 @@ export class ItemSystem {
         if (!kart) return;
         if (ev.shieldDuration) kart.sim.activateShield(ev.shieldDuration);
         if (ev.boostDuration) kart.sim.applyBoost(ev.boostDuration);
+        if (ev.magnetDuration) kart.sim.activateMagnet(ev.magnetDuration);
         this.events.push({ type: 'use', kart, item: ev.item });
         return;
       }
       case 'hit': {
         const kart = this.karts.get(ev.id);
         if (!kart) return;
-        kart.sim.applyHit(ev.kind, ev.duration);
+        const applied = kart.sim.applyHit(ev.kind, ev.duration);
+        // 꿀은 웅덩이 안에서 반복 적용되므로 처음 끈적해질 때만 알린다
+        if (ev.kind === 'sticky' && !applied) return;
         const by = this.karts.get(ev.by);
-        this.events.push({ type: ev.kind === 'cry' ? 'hit' : 'eat', kart, item: ev.item, ...(by ? { by } : {}) });
+        this.events.push({ type: ev.kind === 'eat' ? 'eat' : 'hit', kart, item: ev.item, ...(by ? { by } : {}) });
         return;
       }
       case 'shield-pop': {
@@ -286,9 +312,12 @@ export class ItemSystem {
       let mesh = this.projectileMeshes.get(p.pid);
       if (!mesh) {
         mesh = this.meshPool.pop() ?? this.makeMesh();
-        mesh.geometry = p.kind === 'bomb' ? this.bombGeom : p.kind === 'blanket' ? this.blanketGeom : this.lureGeom;
-        mesh.material = p.kind === 'bomb' ? this.bombMat : p.kind === 'blanket' ? this.blanketMat : this.lureMat;
+        mesh.geometry = p.kind === 'bomb' ? this.bombGeom : p.kind === 'blanket' ? this.blanketGeom : p.kind === 'bubble' ? this.bubbleGeom : p.kind === 'honey' ? this.honeyJarGeom : this.lureGeom;
+        mesh.material = p.kind === 'bomb' ? this.bombMat : p.kind === 'blanket' ? this.blanketMat : p.kind === 'bubble' ? this.bubbleMat : p.kind === 'honey' ? this.honeyMat : this.lureMat;
         mesh.visible = true;
+        mesh.rotation.set(0, 0, 0);
+        mesh.scale.setScalar(1);
+        mesh.userData.landed = false;
         this.projectileMeshes.set(p.pid, mesh);
       }
       mesh.position.set(p.x, p.y, p.z);
@@ -296,6 +325,22 @@ export class ItemSystem {
       else if (p.kind === 'blanket') {
         mesh.rotation.y = Math.atan2(p.vx, p.vz);
         mesh.rotation.x = Math.sin(this.time * 10) * 0.3;
+      } else if (p.kind === 'bubble') {
+        const w = 1 + Math.sin(this.time * 9 + p.pid) * 0.08;
+        mesh.scale.set(w, 1 / w, w);
+      } else if (p.kind === 'honey') {
+        if (p.landed && !mesh.userData.landed) {
+          mesh.userData.landed = true;
+          mesh.geometry = this.honeyPoolGeom;
+          mesh.rotation.set(0, 0, 0);
+        }
+        if (!p.landed) mesh.rotation.z += dt * 5;
+        else {
+          // 끈적한 느낌으로 살짝 출렁, 사라지기 2초 전부터 작아진다
+          const w = 1 + Math.sin(this.time * 4 + p.pid) * 0.03;
+          const fade = p.life < 2 ? Math.max(0.05, p.life / 2) : 1;
+          mesh.scale.set(w * fade, 1, w * fade);
+        }
       } else mesh.rotation.y += dt * 1.5;
     }
     for (const [pid, mesh] of this.projectileMeshes) {

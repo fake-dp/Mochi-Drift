@@ -14,4 +14,12 @@ export const ITEM_ICONS: Record<ItemId, string> = {
   hug: '<svg viewBox="0 0 40 40"><circle cx="20" cy="20" r="12" fill="#ff9fb6"/></svg>',
   'nap-cloud': '<svg viewBox="0 0 40 40"><ellipse cx="20" cy="22" rx="14" ry="8" fill="#c9c3e6"/></svg>',
   'friend-call': '<svg viewBox="0 0 40 40"><circle cx="20" cy="20" r="12" fill="#9fd39a"/></svg>',
+  'bubble-gun':
+    '<svg viewBox="0 0 40 40"><circle cx="13" cy="24" r="7" fill="#d6f4ff" stroke="#6fc9e8" stroke-width="2"/><circle cx="26" cy="15" r="5" fill="#d6f4ff" stroke="#6fc9e8" stroke-width="2"/><circle cx="30" cy="28" r="4" fill="#d6f4ff" stroke="#6fc9e8" stroke-width="2"/></svg>',
+  'honey-pot':
+    '<svg viewBox="0 0 40 40"><path d="M11 14 h18 v4 a9 9 0 0 1 -18 0 Z" fill="#ffc14d"/><rect x="13" y="9" width="14" height="6" rx="2" fill="#c98a2b"/><path d="M16 24 q2 6 0 10 M24 24 q-2 5 0 9" stroke="#ffb020" stroke-width="3" fill="none" stroke-linecap="round"/></svg>',
+  magnet:
+    '<svg viewBox="0 0 40 40"><path d="M10 8 v14 a10 10 0 0 0 20 0 v-14" stroke="#ff6b6b" stroke-width="7" fill="none" stroke-linecap="butt"/><rect x="7" y="6" width="7" height="7" fill="#dfe6f2"/><rect x="26" y="6" width="7" height="7" fill="#dfe6f2"/></svg>',
+  'rain-shower':
+    '<svg viewBox="0 0 40 40"><ellipse cx="20" cy="15" rx="13" ry="7" fill="#8ec5ff"/><path d="M12 26 l-2 5 M20 26 l-2 5 M28 26 l-2 5" stroke="#4f9eea" stroke-width="2.5" stroke-linecap="round"/></svg>',
 };

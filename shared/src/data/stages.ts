@@ -15,6 +15,8 @@ export type Star3Condition =
   | { type: 'falls-max'; value: number }
   | { type: 'lead-last-lap' }
   | { type: 'gauge-boosts-min'; value: number }
+  | { type: 'boost-pads-min'; value: number }
+  | { type: 'bumper-hits-max'; value: number }
   | { type: 'time-under'; value: number };
 
 export interface StageDef {
@@ -47,6 +49,9 @@ export const STAGES: readonly StageDef[] = [
   { id: 8, name: '밤의 장난감방', trackId: 'toyroom', laps: 3, botDifficulty: 4, gimmick: '움직이는 블록', star3: { type: 'lead-last-lap' }, star3Text: '1위로 마지막 랩 유지', unlockCharacter: 'kkomul', available: true },
   { id: 9, name: '폭풍 구름길', trackId: 'storm', laps: 3, botDifficulty: 5, gimmick: '바람, 번개 · 스피드전', star3: { type: 'gauge-boosts-min', value: 2 }, star3Text: '부스트 게이지 2회 이상 사용', available: true, rules: 'speed' },
   { id: 10, name: '별빛 레인보우', trackId: 'rainbow', laps: 3, botDifficulty: 5, gimmick: '모든 기믹 + 중력 반전', star3: { type: 'time-under', value: 170 }, star3Text: '1위 + 2:50 안에 완주', available: true },
+  // 보너스 스테이지 (M9: 맵 확장)
+  { id: 11, name: '꿀벌 농장', trackId: 'honey-farm', laps: 3, botDifficulty: 4, gimmick: '뱅킹 코너, 부스트 패드, 젤리 범퍼, 꿀 웅덩이', star3: { type: 'boost-pads-min', value: 8 }, star3Text: '부스트 패드 8회', available: true },
+  { id: 12, name: '달빛 항구', trackId: 'harbor', laps: 3, botDifficulty: 5, gimmick: '교차 다리, 바닷바람, 부표 범퍼', star3: { type: 'bumper-hits-max', value: 0 }, star3Text: '범퍼 피격 0회', available: true },
 ];
 
 export function getStage(id: number): StageDef {
@@ -72,6 +77,10 @@ export interface RaceSummary {
   shortcutTaken: boolean;
   /** 스피드전 부스터 게이지 사용 횟수 */
   gaugeBoosts: number;
+  /** 부스트 패드를 밟은 횟수 */
+  boostPads: number;
+  /** 젤리 범퍼에 부딪힌 횟수 */
+  bumperHits: number;
 }
 
 export function star3Met(cond: Star3Condition, r: RaceSummary): boolean {
@@ -96,6 +105,10 @@ export function star3Met(cond: Star3Condition, r: RaceSummary): boolean {
       return r.shortcutTaken;
     case 'gauge-boosts-min':
       return r.gaugeBoosts >= cond.value;
+    case 'boost-pads-min':
+      return r.boostPads >= cond.value;
+    case 'bumper-hits-max':
+      return r.bumperHits <= cond.value;
     default:
       return false;
   }

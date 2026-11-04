@@ -25,8 +25,110 @@ export async function runScenario(name, page, helpers) {
       return stages2Scenario(page, helpers);
     case 'm8':
       return m8Scenario(page, helpers);
+    case 'm9':
+      return m9Scenario(page, helpers);
     default:
       throw new Error(`알 수 없는 시나리오: ${name}`);
+  }
+}
+
+// ------------------------------------------------------------------ M9
+
+/** 새 아이템 4종·부스트 패드·범퍼·뱅킹·교차 다리·새 스테이지 11·12 확인 */
+async function m9Scenario(page, { sleep, outDir }) {
+  const base = page.url().split('?')[0];
+  const waitRacing = () => page.waitForFunction(() => window.__mochi?.race && window.__mochi.race.phase === 'racing', null, { timeout: 30000, polling: 100 });
+
+  // 1) 새 아이템 4종: 들판 피크닉에서 봇 3과 달리며 직접 지급·사용
+  await page.goto(`${base}?debug&autopilot&bots=3&laps=1&seed=9&stage=1&difficulty=5`);
+  await waitRacing();
+  await page.waitForFunction(() => window.__mochi.race.raceTime > 2.5, null, { timeout: 60000, polling: 200 });
+  const items = await page.evaluate(async () => {
+    const g = window.__mochi;
+    const r = g.race;
+    const me = g.player;
+    const out = {};
+    const step = (ms) => new Promise((res) => setTimeout(res, ms));
+    const total = r.karts.length;
+    // 비눗방울 총: 세 발
+    r.items.grant(me, 'bubble-gun');
+    r.items.use(me, r.rank, total);
+    await step(100);
+    out.bubbles = r.items.activeProjectiles;
+    await step(2500);
+    // 꿀단지: 착지해 웅덩이
+    r.items.grant(me, 'honey-pot');
+    r.items.use(me, r.rank, total);
+    await step(2500);
+    const honey = r.items.projectiles.find((p) => p.active && p.kind === 'honey');
+    out.honeyLanded = Boolean(honey?.landed);
+    // 자석: 켜지고, 앞 차가 있으면 대상
+    r.items.grant(me, 'magnet');
+    r.items.use(me, r.rank, total);
+    await step(300);
+    out.magnet = me.sim.magnetActive;
+    out.magnetTarget = me.sim.magnetHasTarget;
+    await step(3200);
+    // 소나기: 나보다 앞 순위 전부 wet
+    r.items.grant(me, 'rain-shower');
+    r.items.use(me, r.rank, total);
+    await step(200);
+    out.rank = r.rank;
+    out.wetAhead = r.karts.filter((k) => k !== me && k.rank < r.rank && k.sim.wet).length;
+    out.aheadCount = r.karts.filter((k) => k !== me && k.rank < r.rank).length;
+    out.wetBehind = r.karts.filter((k) => k !== me && k.rank > r.rank && k.sim.wet).length;
+    // 직접 피격: 둥둥·끈적 상태
+    me.sim.applyHit('float', 1.5);
+    await step(200);
+    out.floating = me.sim.floating;
+    out.statusText = document.querySelector('.hud-status')?.textContent ?? '';
+    return out;
+  });
+  console.log('[smoke] m9 items', items);
+  if (items.bubbles !== 3) throw new Error(`비눗방울이 3발이 아님: ${items.bubbles}`);
+  if (!items.honeyLanded) throw new Error('꿀단지가 착지하지 않음');
+  if (!items.magnet) throw new Error('자석이 켜지지 않음');
+  if (items.aheadCount > 0 && items.wetAhead !== items.aheadCount) throw new Error(`소나기: 앞 ${items.aheadCount}대 중 ${items.wetAhead}대만 wet`);
+  if (items.wetBehind > 0) throw new Error('소나기가 뒤 차에도 걸림');
+  if (!items.floating) throw new Error('둥둥 상태가 걸리지 않음');
+  await page.screenshot({ path: `${outDir}/smoke-m9-items.png` });
+
+  // 2) 스테이지 11 꿀벌 농장: 뱅킹·부스트 패드·범퍼·장식, 드로우콜 ≤150
+  for (const id of [11, 12]) {
+    await page.goto(`${base}?debug&autopilot&bots=3&laps=1&seed=9&stage=${id}`);
+    await waitRacing();
+    await sleep(2500);
+    const start = await page.evaluate(() => ({ draw: window.__mochi.drawCalls, hazards: window.__mochi.race.hazards.debugCounts }));
+    await page.screenshot({ path: `${outDir}/smoke-m9-stage${id}-race.png` });
+    let maxDraw = start.draw;
+    let maxY = -Infinity;
+    const t0 = Date.now();
+    let done = false;
+    while (Date.now() - t0 < 300000) {
+      await sleep(400);
+      const s = await page.evaluate(() => ({ screen: window.__mochi.screen, draw: window.__mochi.drawCalls, y: window.__mochi.player?.sim.y ?? 0 }));
+      maxDraw = Math.max(maxDraw, s.draw);
+      maxY = Math.max(maxY, s.y);
+      if (s.screen === 'result') {
+        done = true;
+        break;
+      }
+    }
+    if (!done) throw new Error(`스테이지 ${id} 를 제한 시간 안에 완주하지 못함`);
+    await sleep(300);
+    const r = await page.evaluate(() => {
+      const lr = window.__mochi.lastResult;
+      return { stageId: lr.stageId, rank: lr.summary.rank, stars: lr.stars, time: lr.summary.totalTime, stats: lr.summary.stats, laps: lr.summary.lapTimes.length };
+    });
+    await page.screenshot({ path: `${outDir}/smoke-m9-stage${id}-result.png` });
+    const row = { stage: id, hazards: start.hazards, rank: r.rank, stars: r.stars, time: r.time.toFixed(1), pads: r.stats.boostPads, bumpers: r.stats.bumperHits, falls: r.stats.falls, laps: r.laps, maxDraw, maxY: maxY.toFixed(1) };
+    console.log(`[smoke] m9 stage ${id}`, row);
+    if (r.stageId !== id) throw new Error(`결과 스테이지가 ${id} 가 아님`);
+    if (r.laps !== 1) throw new Error(`스테이지 ${id} 랩이 1이 아님 (교차 다리 체크포인트 오판?)`);
+    if (maxDraw > 150) throw new Error(`스테이지 ${id} 드로우콜 ${maxDraw} > 150`);
+    if (id === 11 && r.stats.boostPads < 1) throw new Error('꿀벌 농장에서 부스트 패드를 한 번도 밟지 않음');
+    if (id === 12 && maxY < 5) throw new Error(`달빛 항구 다리 위를 지나지 않음 (max y ${maxY.toFixed(1)})`);
+    if (id === 12 && r.stats.falls > 0) throw new Error('달빛 항구에서 낙하 발생');
   }
 }
 
@@ -217,6 +319,8 @@ export function scenarioQuery(name) {
       return '&autopilot&bots=3&laps=1&seed=4&stage=4';
     case 'm8':
       return '&autopilot&bots=3&laps=1&seed=8&stage=9&skin=checker';
+    case 'm9':
+      return '&autopilot&bots=3&laps=1&seed=9&stage=1&difficulty=5';
     default:
       return '';
   }

@@ -61,6 +61,10 @@ export class RemoteKart {
     this.sim.hugTimer = p.hugged ? 1 : 0;
     this.sim.napTimer = p.napping ? 1 : 0;
     this.sim.friendTimer = p.friend ? 1 : 0;
+    this.sim.floatTimer = p.floating ? 1 : 0;
+    this.sim.stickyTimer = p.sticky ? 1 : 0;
+    this.sim.wetTimer = p.wet ? 1 : 0;
+    this.sim.magnetTimer = p.magnet ? 1 : 0;
     this.rank = p.rank;
     if (p.x === this.lastX && p.z === this.lastZ && p.heading === this.lastHeading) return;
     this.lastX = p.x;

@@ -14,8 +14,8 @@ function seeded(seed: number): () => number {
 }
 
 describe('items', () => {
-  it('아이템 8종 전부 구현', () => {
-    expect(Object.values(ITEMS).filter((i) => i.implemented)).toHaveLength(8);
+  it('아이템 12종 전부 구현', () => {
+    expect(Object.values(ITEMS).filter((i) => i.implemented)).toHaveLength(12);
   });
 
   it('순위 구간: 1~2위 top, 끝 2명 bottom, 나머지 mid', () => {

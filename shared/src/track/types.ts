@@ -6,7 +6,7 @@ export interface TrackPoint {
   z: number;
 }
 
-export type TrackTheme = 'field' | 'flower-hill' | 'factory' | 'snow' | 'toyroom' | 'storm' | 'rainbow';
+export type TrackTheme = 'field' | 'flower-hill' | 'factory' | 'snow' | 'toyroom' | 'storm' | 'rainbow' | 'farm' | 'harbor';
 
 export interface TrackData {
   id: string;
@@ -56,6 +56,16 @@ export interface TrackData {
   gravityFlip?: Array<{ from: number; to: number }>;
   /** 지름길: 도로 옆 흙길 구간 (이 안에서는 트랙 밖 감속 없음, 벽 없음) */
   shortcuts?: Array<{ from: number; to: number; side: -1 | 1; offset: number; width: number }>;
+  /** 부스트 패드: 밟으면 짧은 부스트. lateral(좌 +)·width 로 도로 일부에만 둘 수 있다 (기본: 폭 전체) */
+  boostPads?: Array<{ at: number; lateral?: number; width?: number }>;
+  /** 젤리 범퍼: 부딪히면 통통 튕겨 나간다 (정지 없음) */
+  bumpers?: Array<{ at: number; lateral: number; radius?: number }>;
+  /** 코너 뱅킹 최대 경사각 (rad). 곡률에 비례해 바깥쪽이 올라간다 */
+  banking?: number;
+  /** 다리 구간: 흙 비탈 대신 기둥으로 받친다 (다른 도로 위를 지나는 교차로) */
+  bridges?: Array<{ from: number; to: number }>;
+  /** 장식 조절 (기본은 테마별 세트 + 출발 게이트·관중석·풍선) */
+  decor?: { density?: number; crowd?: boolean; balloons?: boolean; lamps?: boolean };
   /** 색상 테마 (코드 생성 지오메트리용) */
   colors: {
     road: string;

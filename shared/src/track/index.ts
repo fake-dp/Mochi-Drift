@@ -8,6 +8,8 @@ import snowPeak from './data/snow-peak.json';
 import toyroom from './data/toyroom.json';
 import storm from './data/storm.json';
 import rainbow from './data/rainbow.json';
+import honeyFarm from './data/honey-farm.json';
+import harbor from './data/harbor.json';
 import type { TrackData } from './types';
 
 export * from './types';
@@ -47,6 +49,8 @@ export const TRACKS: Record<string, TrackData> = {
   toyroom: toyroom as TrackData,
   storm: storm as TrackData,
   rainbow: rainbow as TrackData,
+  'honey-farm': honeyFarm as TrackData,
+  harbor: harbor as TrackData,
 };
 
 export function getTrack(id: string): TrackData {

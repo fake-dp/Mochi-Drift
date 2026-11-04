@@ -29,6 +29,10 @@ export interface NetPlayer {
   hugged: boolean;
   napping: boolean;
   friend: boolean;
+  floating: boolean;
+  sticky: boolean;
+  wet: boolean;
+  magnet: boolean;
   lap: number;
   cpPassed: number;
   rank: number;

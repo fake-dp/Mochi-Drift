@@ -18,4 +18,11 @@ export const HAZARD_RULES = {
   lightningCrySec: 1.2,
   /** 뽀짝(빙판 미끄러짐 감소): 그립 손실의 이 비율만큼 회복 */
   iceGripTraitBonus: 0.6,
+  /** 부스트 패드: 부스트 지속, 같은 패드 재사용 대기 */
+  boostPadSec: 1.0,
+  boostPadCooldownSec: 1.5,
+  /** 젤리 범퍼: 기본 반지름, 튕겨 나가는 속도, 남는 속도 비율 */
+  bumperRadius: 1.4,
+  bumperPush: 12,
+  bumperSpeedMult: 0.55,
 } as const;

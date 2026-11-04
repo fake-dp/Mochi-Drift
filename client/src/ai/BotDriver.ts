@@ -115,6 +115,16 @@ export class BotDriver {
       case 'courage-boost':
         use = !sim.boosting && !sim.drifting;
         break;
+      case 'bubble-gun':
+      case 'honey-pot':
+        use = aheadNear || (impatient && this.rand() < 0.4);
+        break;
+      case 'magnet':
+        use = aheadNear || impatient;
+        break;
+      case 'rain-shower':
+        use = rank > 1 && (impatient || smart < 0.5 || this.rand() < 0.2);
+        break;
       default:
         use = impatient;
     }

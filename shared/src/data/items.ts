@@ -2,7 +2,19 @@
  * 아이템 정의와 순위별 확률표 — 기획서 §7.
  * M3 에서는 4종(울음 폭탄, 간식 미끼, 비눗방울 보호막, 용기 부스터)만 사용한다. 나머지 4종은 M7.
  */
-export type ItemId = 'cry-bomb' | 'snack-lure' | 'bubble-shield' | 'courage-boost' | 'blanket' | 'hug' | 'nap-cloud' | 'friend-call';
+export type ItemId =
+  | 'cry-bomb'
+  | 'snack-lure'
+  | 'bubble-shield'
+  | 'courage-boost'
+  | 'blanket'
+  | 'hug'
+  | 'nap-cloud'
+  | 'friend-call'
+  | 'bubble-gun'
+  | 'honey-pot'
+  | 'magnet'
+  | 'rain-shower';
 
 export interface ItemDef {
   id: ItemId;
@@ -27,6 +39,10 @@ export const ITEMS: Record<ItemId, ItemDef> = {
   hug: { id: 'hug', name: '꽉 안기', description: '가장 가까운 옆 차에 달라붙어 속도를 빼앗는다. 부딪히면 떨어진다', duration: 2.5, implemented: true, color: '#ff9fb6' },
   'nap-cloud': { id: 'nap-cloud', name: '낮잠 구름', description: '1등 머리 위를 따라가며 졸음 감속. 지붕 아래를 지나면 사라진다', duration: 4.0, implemented: true, color: '#c9c3e6' },
   'friend-call': { id: 'friend-call', name: '친구 소환', description: '친구가 뒤에서 밀어주고 앞의 방해물을 치운다', duration: 2.0, implemented: true, color: '#9fd39a' },
+  'bubble-gun': { id: 'bubble-gun', name: '비눗방울 총', description: '앞으로 비눗방울 세 발. 맞으면 둥둥 떠서 느려진다', duration: 1.5, implemented: true, color: '#d6f4ff' },
+  'honey-pot': { id: 'honey-pot', name: '꿀단지', description: '앞으로 던져 끈적한 꿀 웅덩이를 만든다. 밟으면 끈적끈적', duration: 1.2, implemented: true, color: '#ffc14d' },
+  magnet: { id: 'magnet', name: '자석', description: '앞 차에게 쭉 끌려간다. 따라잡기용', duration: 3.0, implemented: true, color: '#ff6b6b' },
+  'rain-shower': { id: 'rain-shower', name: '소나기', description: '앞에 있는 모두에게 소나기. 길이 미끄러워진다', duration: 3.0, implemented: true, color: '#8ec5ff' },
 };
 
 /** 아이템 슬롯 수 (기획서: 최대 2칸) */
@@ -84,6 +100,33 @@ export const ITEM_RULES = {
 
   /** 친구 소환: 부스트 세기(지속은 ITEMS 의 duration), 앞 방해물 제거 거리 */
   friendClearAhead: 14,
+
+  /** 비눗방울 총: 발 수·부채꼴 각도·속도·수명·적중 반경, 맞으면 둥둥(속도·조향 배율, 떠오르는 높이) */
+  bubbleCount: 3,
+  bubbleSpread: 0.22,
+  bubbleSpeed: 26,
+  bubbleLifeSec: 2.2,
+  bubbleHitRadius: 1.5,
+  floatSpeedMult: 0.5,
+  floatSteerMult: 0.3,
+  floatHeight: 1.4,
+
+  /** 꿀단지: 던지는 속도, 웅덩이 수명·반경, 끈적 상태 속도·그립 배율, 다시 끈적해지기까지 무적 */
+  honeyThrowSpeed: 14,
+  honeyLifeSec: 12,
+  honeyRadius: 2.4,
+  stickySpeedMult: 0.55,
+  stickyGrip: 0.7,
+  stickyReHitSec: 0.5,
+
+  /** 자석: 앞 차를 찾는 거리, 끌려갈 때 속도 배율, 조향 자동 보정 세기 */
+  magnetRange: 55,
+  magnetSpeedMult: 1.28,
+  magnetSteer: 2.2,
+
+  /** 소나기: 앞 차들의 그립·속도 배율 */
+  wetGrip: 0.45,
+  wetSpeedMult: 0.85,
 } as const;
 
 /** 순위 구간: 상위(1~2) / 중위 / 하위(끝 2명) */
@@ -98,13 +141,13 @@ export function rankBucket(rank: number, total: number): RankBucket {
 
 /** 구간별 확률 (가중치, 합이 1일 필요 없음). 앞 순위는 방어형, 뒤 순위는 역전형 (기획서 §7 "주로 나오는 순위") */
 export const ITEM_WEIGHTS: Record<RankBucket, Partial<Record<ItemId, number>>> = {
-  top: { 'bubble-shield': 34, 'snack-lure': 34, 'cry-bomb': 10, blanket: 6, hug: 8, 'courage-boost': 3, 'nap-cloud': 2, 'friend-call': 3 },
-  mid: { 'cry-bomb': 24, blanket: 18, hug: 16, 'snack-lure': 14, 'bubble-shield': 12, 'courage-boost': 8, 'nap-cloud': 4, 'friend-call': 4 },
-  bottom: { 'courage-boost': 24, 'nap-cloud': 20, 'friend-call': 18, blanket: 12, 'cry-bomb': 12, hug: 6, 'bubble-shield': 5, 'snack-lure': 3 },
+  top: { 'bubble-shield': 28, 'snack-lure': 26, 'honey-pot': 16, 'cry-bomb': 8, blanket: 5, hug: 6, 'bubble-gun': 6, 'courage-boost': 2, 'nap-cloud': 1, 'friend-call': 2 },
+  mid: { 'cry-bomb': 18, 'bubble-gun': 16, blanket: 14, hug: 12, 'honey-pot': 10, 'snack-lure': 8, 'bubble-shield': 8, magnet: 6, 'courage-boost': 5, 'nap-cloud': 2, 'friend-call': 1 },
+  bottom: { 'courage-boost': 18, magnet: 16, 'rain-shower': 16, 'nap-cloud': 14, 'friend-call': 12, 'bubble-gun': 8, blanket: 6, 'cry-bomb': 6, hug: 2, 'bubble-shield': 1, 'snack-lure': 1 },
 };
 
 /** "좋은 아이템" (누룽 특성이 확률을 올리는 대상) */
-export const LUCKY_ITEMS: readonly ItemId[] = ['courage-boost', 'bubble-shield', 'friend-call', 'nap-cloud'];
+export const LUCKY_ITEMS: readonly ItemId[] = ['courage-boost', 'bubble-shield', 'friend-call', 'nap-cloud', 'magnet', 'rain-shower'];
 
 /**
  * 순위·아이템운으로 아이템을 뽑는다.

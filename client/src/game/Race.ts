@@ -13,7 +13,9 @@ import { ItemSystem, type ItemEvent } from '../items/ItemSystem';
 import { itemBoxPositions } from '@shared/sim/ItemWorld';
 import { JUMP_RAMP_LENGTH } from '../tracks/TrackBuilder';
 import { buildTrack } from '../tracks/TrackBuilder';
+import type { Decor } from '../tracks/Decor';
 import { Hazards } from '../tracks/Hazards';
+import { HAZARD_RULES } from '@shared/data/hazards';
 import { audio } from '../audio';
 import { GHOST_INTERVAL, GhostKart, GhostRecorder, type GhostData } from './GhostKart';
 import { Hud } from '../ui/Hud';
@@ -75,6 +77,8 @@ export interface RaceSummaryData {
   pressHits: number;
   shortcutTaken: boolean;
   gaugeBoosts: number;
+  boostPads: number;
+  bumperHits: number;
   /** 타임어택 고스트 기록 */
   ghost?: GhostData;
   trackName: string;
@@ -131,6 +135,7 @@ export class Race {
   lastItemEvents: ItemEvent[] = [];
 
   private readonly trackGroup;
+  private readonly decor: Decor;
   private readonly camera: ChaseCamera;
   private readonly sparks: DriftSparks;
   private readonly autopilotCtl: Autopilot;
@@ -169,6 +174,7 @@ export class Race {
     // 트랙
     const built = buildTrack(data, this.path, { shadows: quality.shadows, propDensity: quality.level === 'low' ? 0.5 : 1 });
     this.trackGroup = built.group;
+    this.decor = built.decor;
     world.scene.add(built.group);
     const sky = new Color(data.colors.sky);
     world.scene.background = sky;
@@ -213,6 +219,7 @@ export class Race {
       const laneOffset = (this.rand() - 0.5) * (data.width - 6);
       const driver = new BotDriver(kart, this.path, options.botDifficulty, laneOffset, this.rand);
       if (options.gauge) driver.autopilot.setDriftThreshold(SPEED_MODE_DRIFT_THRESHOLD);
+      if (data.bumpers?.length) driver.autopilot.setObstacles(data.bumpers, HAZARD_RULES.bumperRadius);
       this.bots.push(driver);
     });
 
@@ -225,6 +232,7 @@ export class Race {
     this.sparks = new DriftSparks(quality.maxParticles);
     world.scene.add(this.sparks.points);
     this.autopilotCtl = new Autopilot(this.path);
+    if (data.bumpers?.length) this.autopilotCtl.setObstacles(data.bumpers, HAZARD_RULES.bumperRadius);
     if (options.gauge) this.autopilotCtl.setDriftThreshold(SPEED_MODE_DRIFT_THRESHOLD);
 
     this.camera = new ChaseCamera(world.camera);
@@ -276,6 +284,12 @@ export class Race {
   private addKart(kart: PlayerKart): void {
     this.karts.push(kart);
     kart.sim.gaugeEnabled = Boolean(this.options.gauge);
+    kart.onBumper = () => {
+      if (kart !== this.player) return;
+      audio.play('jump');
+      if (this.options.screenShake !== false) this.camera.bump(0.5);
+      kart.view.hop();
+    };
     kart.surfaceHook = (k, dt) => this.hazards.apply(k, dt);
     this.trackers.push(new LapTracker(this.path, this.options.track.checkpointCount, this.totalLaps));
     this.world.scene.add(kart.view.root);
@@ -330,8 +344,9 @@ export class Race {
       for (const b of this.bots) if (b.kart.sim.storedBoosts > 0 && !b.kart.sim.boosting && !b.kart.sim.drifting && this.rand() < dt * 0.5) b.kart.sim.useGaugeBoost();
     }
 
-    // 기믹 물체 이동 (레이스 시간 기준)
+    // 기믹 물체 이동 (레이스 시간 기준) + 장식 애니메이션
     this.hazards.update(dt, this.raceTime);
+    this.decor.update(dt, this.raceTime, player.sim.x, player.sim.y, player.sim.z);
 
     // 입력 결정 → 물리 전 처리
     const playerRaceDist = this.raceDistance(playerIdx);
@@ -490,7 +505,12 @@ export class Race {
         if (ev.type === 'pickup') audio.play('pickup');
         else if (ev.type === 'roulette') audio.play('roulette');
         else if (ev.type === 'use') audio.play(ev.item === 'bubble-shield' ? 'shield' : 'use');
-        if (ev.type === 'hit') this.hud.showCenter('엉엉!', `${ev.by?.name ?? ''}의 울음 폭탄`, `hit${raceTime.toFixed(1)}`, 1.2, 'small');
+        if (ev.type === 'hit') {
+          const who = ev.by?.name ?? '';
+          const [title, sub] =
+            ev.item === 'bubble-gun' ? ['둥둥~', `${who}의 비눗방울`] : ev.item === 'honey-pot' ? ['끈적끈적!', `${who}의 꿀 웅덩이`] : ev.item === 'rain-shower' ? ['소나기!', `${who}의 소나기, 미끌미끌`] : ev.item === 'blanket' ? ['이불!', `${who}의 이불`] : ['엉엉!', `${who}의 울음 폭탄`];
+          this.hud.showCenter(title, sub, `hit${raceTime.toFixed(1)}`, 1.2, 'small');
+        }
         else if (ev.type === 'eat') this.hud.showCenter('냠냠', '간식 미끼를 밟았다', `eat${raceTime.toFixed(1)}`, 1.2, 'small');
         else if (ev.type === 'shield-pop') this.hud.showCenter('퐁!', '보호막이 막아냈다', `pop${raceTime.toFixed(1)}`, 1.0, 'small');
         else if (ev.type === 'use' && ev.item) this.hud.showCenter(ITEMS[ev.item].name, '', `use${raceTime.toFixed(1)}`, 0.8, 'small');
@@ -634,6 +654,8 @@ export class Race {
       pressHits: this.player.stats.pressHits,
       shortcutTaken: this.player.stats.shortcutTaken,
       gaugeBoosts: this.player.stats.gaugeBoosts,
+      boostPads: this.player.stats.boostPads,
+      bumperHits: this.player.stats.bumperHits,
       ...(this.ghostRecorder
         ? {
             ghost: {
@@ -707,7 +729,7 @@ export class Race {
       `drift ${s.drifting ? `L${s.driftLevel} ${s.driftCharge.toFixed(2)}s` : '-'}  boost ${s.boostTimer.toFixed(2)}  steer ${this.lastSteer.toFixed(2)}${this.autopilot ? ' [autopilot]' : ''}\n` +
       `status${s.crying ? ' cry' : ''}${s.stunned ? ' stun' : ''}${s.shielded ? ' shield' : ''}${s.invulnerable ? ' invuln' : ''}  bots ${this.bots.length} (lv${this.options.botDifficulty})\n` +
       `drift boosts ${this.player.stats.driftBoosts}  instant ${this.player.stats.instantBoosts}  wall hits ${this.player.stats.wallHits}  items ${this.player.stats.itemsUsed}  hits ${this.player.stats.hitsTaken}\n` +
-      `hazard hits ${this.player.stats.hazardHits}  press ${this.player.stats.pressHits}  shortcut ${this.player.stats.shortcutTaken}  jumps ${this.player.stats.jumps}  falls ${this.player.stats.falls}  ${this.hazards.debugCounts}${this.player.flipped ? '  FLIP' : ''}`
+      `hazard hits ${this.player.stats.hazardHits}  press ${this.player.stats.pressHits}  shortcut ${this.player.stats.shortcutTaken}  jumps ${this.player.stats.jumps}  falls ${this.player.stats.falls}  pads ${this.player.stats.boostPads}  bumpers ${this.player.stats.bumperHits}  ${this.hazards.debugCounts}${this.player.flipped ? '  FLIP' : ''}`
     );
   }
 

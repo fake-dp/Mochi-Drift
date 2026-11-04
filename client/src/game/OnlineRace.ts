@@ -12,7 +12,9 @@ import { BotDriver } from '../ai/BotDriver';
 import { ItemSystem } from '../items/ItemSystem';
 import type { NetClient, NetPlayer } from '../net/NetClient';
 import { buildTrack } from '../tracks/TrackBuilder';
+import type { Decor } from '../tracks/Decor';
 import { Hazards } from '../tracks/Hazards';
+import { HAZARD_RULES } from '@shared/data/hazards';
 import { SPEED_MODE_DRIFT_THRESHOLD } from '@shared/data/bots';
 import { audio } from '../audio';
 import { Hud } from '../ui/Hud';
@@ -74,6 +76,7 @@ export class OnlineRace {
   private offsetInit = false;
   private readonly tracker: LapTracker;
   private readonly trackGroup;
+  private readonly decor: Decor;
   private readonly camera: ChaseCamera;
   private readonly sparks: DriftSparks;
   private readonly autopilotCtl: Autopilot;
@@ -113,6 +116,7 @@ export class OnlineRace {
 
     const built = buildTrack(data, this.path, { shadows: quality.shadows, propDensity: quality.level === 'low' ? 0.5 : 1 });
     this.trackGroup = built.group;
+    this.decor = built.decor;
     world.scene.add(built.group);
     const sky = new Color(data.colors.sky);
     world.scene.background = sky;
@@ -148,6 +152,7 @@ export class OnlineRace {
     this.sparks = new DriftSparks(quality.maxParticles);
     world.scene.add(this.sparks.points);
     this.autopilotCtl = new Autopilot(this.path);
+    if (data.bumpers?.length) this.autopilotCtl.setObstacles(data.bumpers, HAZARD_RULES.bumperRadius);
     this.camera = new ChaseCamera(world.camera);
     this.visualPos.set(spawn.x, spawn.y, spawn.z);
     this.camera.snap(this.player.sim, this.visualPos, spawn.heading);
@@ -200,6 +205,7 @@ export class OnlineRace {
           const driver = new BotDriver(kart, this.path, 3, (Math.random() - 0.5) * (this.track.width - 6));
           driver.useHandler = (k) => this.net.send('botUse', { id: k.netId });
           if (this.net.state?.rules === 'speed') driver.autopilot.setDriftThreshold(SPEED_MODE_DRIFT_THRESHOLD);
+          if (this.track.bumpers?.length) driver.autopilot.setObstacles(this.track.bumpers, HAZARD_RULES.bumperRadius);
           this.bots.set(id, { kart, driver });
         }
       } else {
@@ -287,6 +293,7 @@ export class OnlineRace {
 
     const total = state.players.size;
     this.hazards.update(dt, this.raceTime);
+    this.decor.update(dt, this.raceTime, this.player.sim.x, this.player.sim.y, this.player.sim.z);
 
     // 스피드전: 부스터 게이지 (로컬 판정 — 부스트는 로컬 상태)
     if (!this.items && this.phase === 'racing' && this.player.sim.gaugeEnabled) {

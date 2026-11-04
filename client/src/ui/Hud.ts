@@ -155,6 +155,10 @@ export class Hud {
     else if (sim.hugged) status = '꽉 안김! 부딪혀서 떼기';
     else if (sim.napping) status = '졸려…';
     else if (sim.friendActive) status = '친구가 밀어준다!';
+    else if (sim.floating) status = '둥둥~';
+    else if (sim.magnetActive) status = sim.magnetHasTarget ? '자석! 앞 차에게 쭉' : '자석… 앞에 아무도 없다';
+    else if (sim.sticky) status = '끈적끈적…';
+    else if (sim.wet) status = '미끌미끌!';
     else if (sim.crying) status = '엉엉…';
     this.set(this.statusLine, status);
   }

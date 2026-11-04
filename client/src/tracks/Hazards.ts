@@ -24,6 +24,11 @@ export class Hazards {
   private readonly blocks: Array<{ dist: number; amplitude: number; period: number; size: number; lateral: number; mesh: Mesh }> = [];
   private readonly bolts: Array<{ dist: number; period: number; radius: number; phase: number; pose: Pose; mesh: Mesh; flash: number }> = [];
   private readonly windArrows: InstancedMesh | null = null;
+  /** 부스트 패드: 진행 거리·좌우 범위, 카트별 재사용 대기 */
+  private readonly pads: Array<{ dist: number; a: number; b: number }> = [];
+  private readonly padCooldown = new Map<PlayerKart, Float32Array>();
+  /** 젤리 범퍼: 위치·반지름·출렁임 */
+  private readonly bumpers: Array<{ dist: number; lateral: number; radius: number; x: number; z: number; mesh: Mesh; wobble: number }> = [];
   private readonly pose: Pose = { x: 0, y: 0, z: 0, heading: 0 };
   private readonly matrix = new Matrix4();
   private readonly dummy = new Object3D();
@@ -77,6 +82,29 @@ export class Hazards {
       mesh.position.set(this.pose.x, this.pose.y, this.pose.z);
       this.group.add(mesh);
       this.bolts.push({ dist: lt.at * this.L, period: lt.period, radius: lt.radius, phase: lt.phase ?? 0, pose: { ...this.pose }, mesh, flash: 0 });
+    }
+    // 부스트 패드 (표시는 TrackBuilder, 여기서는 판정)
+    for (const pad of data.boostPads ?? []) {
+      const w = pad.width ?? halfW * 2 - 2;
+      const c = pad.lateral ?? 0;
+      this.pads.push({ dist: pad.at * this.L, a: c - w / 2, b: c + w / 2 });
+    }
+    // 젤리 범퍼: 통통한 반투명 원기둥
+    const bumperMat = new MeshToonMaterial({ color: '#ff9fb6', transparent: true, opacity: 0.85 });
+    for (const bp of data.bumpers ?? []) {
+      const r = bp.radius ?? HAZARD_RULES.bumperRadius;
+      const geom = new CylinderGeometry(r * 0.9, r, 1.3, 16);
+      geom.translate(0, 0.65, 0);
+      const mesh = new Mesh(geom, bumperMat);
+      mesh.castShadow = shadows;
+      path.poseAt(bp.at * this.L, this.pose);
+      const nx = Math.cos(this.pose.heading);
+      const nz = -Math.sin(this.pose.heading);
+      const x = this.pose.x + nx * bp.lateral;
+      const z = this.pose.z + nz * bp.lateral;
+      mesh.position.set(x, this.pose.y, z);
+      this.group.add(mesh);
+      this.bumpers.push({ dist: bp.at * this.L, lateral: bp.lateral, radius: r, x, z, mesh, wobble: 0 });
     }
     // 바람: 구간에 화살표 표식 (Instanced)
     const winds = data.wind ?? [];
@@ -145,6 +173,14 @@ export class Hazards {
       bolt.mesh.visible = bolt.flash > 0;
       if (bolt.flash > 0) bolt.mesh.scale.set(0.6 + bolt.flash, 1, 0.6 + bolt.flash);
     }
+    for (const b of this.bumpers) {
+      // 평소엔 살짝 숨 쉬고, 맞으면 크게 출렁인다
+      const breath = 1 + Math.sin(raceTime * 2.5 + b.dist) * 0.03;
+      const w = b.wobble > 0 ? Math.sin(b.wobble * 22) * b.wobble * 0.35 : 0;
+      b.mesh.scale.set(breath + w, breath - w * 0.6, breath + w);
+      b.wobble = Math.max(0, b.wobble - dt);
+    }
+    for (const cd of this.padCooldown.values()) for (let i = 0; i < cd.length; i++) if (cd[i]! > 0) cd[i] = Math.max(0, cd[i]! - dt);
   }
 
   private frac(progress: number): number {
@@ -214,6 +250,47 @@ export class Hazards {
       if (Math.abs(dd) < pd.radius && Math.abs(lateral - pd.lateral) < pd.radius) sim.surfaceSpeedMult = Math.min(sim.surfaceSpeedMult, HAZARD_RULES.puddleSpeedMult);
     }
     if (kart.respawnTimer > 0 || !sim.controlEnabled) return;
+    // 부스트 패드: 패드 선을 지나는 스텝에 부스트 (카트별 재사용 대기)
+    if (this.pads.length) {
+      let cd = this.padCooldown.get(kart);
+      if (!cd) {
+        cd = new Float32Array(this.pads.length);
+        this.padCooldown.set(kart, cd);
+      }
+      let moved = kart.progress - kart.prevProgress;
+      if (moved > this.L / 2) moved -= this.L;
+      if (moved < -this.L / 2) moved += this.L;
+      if (moved > 0 && moved < 25) {
+        for (let i = 0; i < this.pads.length; i++) {
+          const pad = this.pads[i]!;
+          if (cd[i]! > 0) continue;
+          const ahead = this.path.wrapDist(pad.dist - kart.prevProgress);
+          if (ahead > moved) continue;
+          if (lateral < pad.a || lateral > pad.b) continue;
+          cd[i] = HAZARD_RULES.boostPadCooldownSec;
+          sim.applyBoost(HAZARD_RULES.boostPadSec);
+          kart.stats.boostPads++;
+        }
+      }
+    }
+    // 젤리 범퍼: 닿으면 바깥으로 통통
+    for (const b of this.bumpers) {
+      const dx = sim.x - b.x;
+      const dz = sim.z - b.z;
+      const r = b.radius + 0.9;
+      const d2 = dx * dx + dz * dz;
+      if (d2 >= r * r || d2 < 1e-4) continue;
+      const d = Math.sqrt(d2);
+      sim.push((dx / d) * HAZARD_RULES.bumperPush, (dz / d) * HAZARD_RULES.bumperPush);
+      sim.speed *= HAZARD_RULES.bumperSpeedMult;
+      // 위치를 범퍼 밖으로 밀어 연속 판정을 막는다
+      sim.x = b.x + (dx / d) * (r + 0.05);
+      sim.z = b.z + (dz / d) * (r + 0.05);
+      b.wobble = 0.6;
+      kart.stats.bumperHits++;
+      kart.stats.hazardHits++;
+      kart.onBumper?.();
+    }
     // 프레스: 눌려 있는 순간 아래에 있으면 멈춤
     for (const p of this.presses) {
       const t = ((this.time + p.phase) % p.period) / p.period;
@@ -273,7 +350,7 @@ export class Hazards {
   }
 
   get debugCounts(): string {
-    return `presses ${this.presses.length} snow ${this.snowballs.length} blocks ${this.blocks.length} bolts ${this.bolts.length}${this.windArrows ? ' wind' : ''}`;
+    return `presses ${this.presses.length} snow ${this.snowballs.length} blocks ${this.blocks.length} bolts ${this.bolts.length} pads ${this.pads.length} bumpers ${this.bumpers.length}${this.windArrows ? ' wind' : ''}`;
   }
 }
 

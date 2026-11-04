@@ -50,6 +50,10 @@ export class PlayerState extends Schema {
   @type('boolean') hugged = false;
   @type('boolean') napping = false;
   @type('boolean') friend = false;
+  @type('boolean') floating = false;
+  @type('boolean') sticky = false;
+  @type('boolean') wet = false;
+  @type('boolean') magnet = false;
   @type('number') lap = 1;
   @type('number') cpPassed = 0;
   @type('number') rank = 1;
@@ -90,6 +94,10 @@ interface ServerKart {
   hug: number;
   nap: number;
   friend: number;
+  float: number;
+  sticky: number;
+  wet: number;
+  magnet: number;
   lastUpdate: number;
   strikes: number;
   lastValid: { x: number; z: number };
@@ -289,6 +297,7 @@ export class RaceRoom extends Room<{ state: RaceState; metadata: { code: string;
       p.slots = ',';
       p.roulette = 0;
       p.crying = p.stunned = p.shielded = p.blanketed = p.hugged = p.napping = p.friend = false;
+      p.floating = p.sticky = p.wet = p.magnet = false;
       const pose = this.gridPose(gridIndex++, data.gridStartOffset);
       p.x = pose.x;
       p.y = pose.y;
@@ -309,6 +318,10 @@ export class RaceRoom extends Room<{ state: RaceState; metadata: { code: string;
         hug: 0,
         nap: 0,
         friend: 0,
+        float: 0,
+        sticky: 0,
+        wet: 0,
+        magnet: 0,
         lastUpdate: this.clock.currentTime,
         strikes: 0,
         lastValid: { x: p.x, z: p.z },
@@ -485,8 +498,12 @@ export class RaceRoom extends Room<{ state: RaceState; metadata: { code: string;
       k.hug = Math.max(0, k.hug - dt);
       k.nap = Math.max(0, k.nap - dt);
       k.friend = Math.max(0, k.friend - dt);
+      k.float = Math.max(0, k.float - dt);
+      k.sticky = Math.max(0, k.sticky - dt);
+      k.wet = Math.max(0, k.wet - dt);
+      k.magnet = Math.max(0, k.magnet - dt);
       const p = k.state;
-      const flags: Array<['crying' | 'stunned' | 'shielded' | 'blanketed' | 'hugged' | 'napping' | 'friend', boolean]> = [
+      const flags: Array<['crying' | 'stunned' | 'shielded' | 'blanketed' | 'hugged' | 'napping' | 'friend' | 'floating' | 'sticky' | 'wet' | 'magnet', boolean]> = [
         ['crying', k.cry > 0],
         ['stunned', k.stun > 0],
         ['shielded', k.shield > 0],
@@ -494,6 +511,10 @@ export class RaceRoom extends Room<{ state: RaceState; metadata: { code: string;
         ['hugged', k.hug > 0],
         ['napping', k.nap > 0],
         ['friend', k.friend > 0],
+        ['floating', k.float > 0],
+        ['sticky', k.sticky > 0],
+        ['wet', k.wet > 0],
+        ['magnet', k.magnet > 0],
       ];
       for (const [key, v] of flags) if (p[key] !== v) p[key] = v;
     }
@@ -527,10 +548,20 @@ export class RaceRoom extends Room<{ state: RaceState; metadata: { code: string;
                 case 'nap':
                   k.nap = ev.duration;
                   break;
+                case 'float':
+                  k.float = ev.duration;
+                  break;
+                case 'sticky':
+                  k.sticky = ev.duration;
+                  break;
+                case 'wet':
+                  k.wet = ev.duration;
+                  break;
                 default:
                   break;
               }
-              if (ev.kind !== 'nap') k.invuln = ev.duration + ITEM_RULES.invulnAfterHitSec;
+              if (ev.kind === 'sticky') k.invuln = ITEM_RULES.stickyReHitSec;
+              else if (ev.kind !== 'nap') k.invuln = ev.duration + ITEM_RULES.invulnAfterHitSec;
               k.shield = 0;
             }
             break;
@@ -546,6 +577,7 @@ export class RaceRoom extends Room<{ state: RaceState; metadata: { code: string;
               k.friend = ev.friendDuration;
               k.invuln = Math.max(k.invuln, ev.friendDuration);
             }
+            if (k && ev.magnetDuration) k.magnet = ev.magnetDuration;
             break;
           default:
             break;
