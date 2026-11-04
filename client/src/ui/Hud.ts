@@ -55,6 +55,7 @@ export class Hud {
       <div class="hud-items">
         <div class="hud-slot hud-slot-main"><div class="hud-slot-icon"></div><div class="hud-slot-name"></div></div>
         <div class="hud-slot hud-slot-sub"><div class="hud-slot-icon"></div><div class="hud-slot-name"></div></div>
+        <div class="hud-gauge"><div class="hud-gauge-bar"><i></i></div><div class="hud-gauge-stored"><b></b><b></b></div><span>부스터</span></div>
         <div class="hud-status"></div>
       </div>
       <div class="hud-fx-cry"></div>
@@ -117,6 +118,19 @@ export class Hud {
     }
   }
 
+  /** 스피드전 부스터 게이지 (0~1) 와 보관 수 */
+  setGauge(fill: number, stored: number): void {
+    const g = this.root.querySelector('.hud-gauge') as HTMLElement;
+    if (!g.classList.contains('show')) {
+      g.classList.add('show');
+      this.root.classList.add('hud-speed');
+    }
+    const bar = g.querySelector('.hud-gauge-bar i') as HTMLElement;
+    const style = `transform:scaleX(${fill.toFixed(3)})`;
+    if (bar.getAttribute('style') !== style) bar.setAttribute('style', style);
+    g.querySelectorAll('.hud-gauge-stored b').forEach((el, i) => el.classList.toggle('on', i < stored));
+  }
+
   /** 상태 효과 연출 (플레이어) */
   setStatus(sim: KartSim, dt: number): void {
     this.fxCry.classList.toggle('show', sim.crying);
@@ -173,8 +187,9 @@ export class Hud {
   }
 
   /** 자유 주행 모드: 순위·랩·시간을 숨긴다 */
-  setMode(mode: 'race' | 'free'): void {
+  setMode(mode: 'race' | 'free' | 'time-attack'): void {
     this.root.classList.toggle('hud-free', mode === 'free');
+    this.root.classList.toggle('hud-ta', mode === 'time-attack');
   }
 
   setWrongWay(on: boolean): void {

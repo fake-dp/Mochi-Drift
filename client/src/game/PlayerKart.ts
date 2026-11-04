@@ -6,6 +6,7 @@ function clamp(v: number, lo: number, hi: number): number {
   return v < lo ? lo : v > hi ? hi : v;
 }
 import type { CharacterDef } from '@shared/data/characters';
+import type { KartSkin } from '@shared/data/skins';
 import { KART_TUNING } from '@shared/data/kart';
 import { statToMultiplier } from '@shared/data/characters';
 import { KartSim, type KartInput } from '@shared/sim/KartSim';
@@ -42,7 +43,7 @@ export class PlayerKart {
   /** 지면에 닿아 있는지 (레이캐스트) */
   grounded = true;
   /** 주행 통계 (별 조건·튜토리얼 판정·스모크 테스트에 사용) */
-  readonly stats = { driftBoosts: 0, instantBoosts: 0, maxDriftLevel: 0, wallHits: 0, falls: 0, itemsUsed: 0, hitsTaken: 0, jumps: 0, pressHits: 0, hazardHits: 0, shortcutTaken: false };
+  readonly stats = { driftBoosts: 0, instantBoosts: 0, maxDriftLevel: 0, wallHits: 0, falls: 0, itemsUsed: 0, hitsTaken: 0, jumps: 0, pressHits: 0, hazardHits: 0, shortcutTaken: false, gaugeBoosts: 0 };
   /** 지면 법선 (경사 기울기 연출) */
   readonly groundNormal = new Vector3(0, 1, 0);
   private launchVy = 0;
@@ -81,10 +82,10 @@ export class PlayerKart {
     private readonly halfWidth: number,
     shadows: boolean,
     spawn: Pose,
-    kartColor?: string,
+    skin?: KartSkin,
   ) {
     this.sim = new KartSim(character);
-    this.view = new KartView(character, shadows, kartColor);
+    this.view = new KartView(character, shadows, skin);
     this.name = character.name;
     this.netId = `k${PlayerKart.nextId++}`;
     const mass = KART_TUNING.baseMass * statToMultiplier(character.stats.weight) ** 3;
@@ -139,6 +140,7 @@ export class PlayerKart {
       this.stats.maxDriftLevel = Math.max(this.stats.maxDriftLevel, ev.driftEnded);
     }
     if (ev.instantBoost) this.stats.instantBoosts++;
+    if (ev.gaugeUsed) this.stats.gaugeBoosts++;
     if (ev.hit) this.stats.hitsTaken++;
     // 막힘 감지 (조작 가능한데 거의 안 움직임)
     if (sim.controlEnabled && !sim.stunned && input.throttle > 0.5 && Math.abs(sim.speed) < 2.5) this.stuckTime += dt;
@@ -199,7 +201,7 @@ export class PlayerKart {
     }
   }
 
-  /** 낙하 또는 R 키: 복귀 지점으로 */
+  /** 복귀 지점으로 (낙하·봇 막힘·스모크 테스트). 플레이어 수동 되돌리기는 없다 */
   requestRespawn(): void {
     if (this.respawnTimer <= 0) this.respawnTimer = 0.01;
   }

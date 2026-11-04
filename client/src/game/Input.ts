@@ -12,8 +12,6 @@ export interface FrameInput extends KartInput {
   pausePressed: boolean;
   /** 메뉴/결과 화면의 "확인" (Enter/Space/A 버튼) */
   confirmPressed: boolean;
-  /** 마지막 체크포인트로 되돌리기 (R) */
-  resetPressed: boolean;
 }
 
 const KEY_ACCEL = new Set(['ArrowUp', 'KeyW']);
@@ -25,7 +23,6 @@ const KEY_ITEM = new Set(['ControlLeft', 'ControlRight', 'KeyE']);
 const KEY_LOOKBACK = new Set(['KeyC']);
 const KEY_PAUSE = new Set(['Escape']);
 const KEY_CONFIRM = new Set(['Enter', 'Space']);
-const KEY_RESET = new Set(['KeyR']);
 
 const GP = { A: 0, Y: 3, RB: 5, LT: 6, RT: 7, START: 9 } as const;
 const GP_DEADZONE = 0.18;
@@ -41,7 +38,6 @@ export class Input {
   private itemEdge = false;
   private pauseEdge = false;
   private confirmEdge = false;
-  private resetEdge = false;
   private gpPrev = { throttle: false, item: false, pause: false, confirm: false };
   private readonly out: FrameInput = {
     throttle: 0,
@@ -53,7 +49,6 @@ export class Input {
     lookBack: false,
     pausePressed: false,
     confirmPressed: false,
-    resetPressed: false,
   };
 
   constructor(private readonly target: Window = window) {
@@ -70,7 +65,6 @@ export class Input {
     if (KEY_ITEM.has(e.code)) this.itemEdge = true;
     if (KEY_PAUSE.has(e.code)) this.pauseEdge = true;
     if (KEY_CONFIRM.has(e.code)) this.confirmEdge = true;
-    if (KEY_RESET.has(e.code)) this.resetEdge = true;
   };
 
   private readonly onKeyUp = (e: KeyboardEvent): void => {
@@ -102,8 +96,7 @@ export class Input {
     let itemPressed = this.itemEdge;
     let pausePressed = this.pauseEdge;
     let confirmPressed = this.confirmEdge;
-    const resetPressed = this.resetEdge;
-    this.throttleEdge = this.itemEdge = this.pauseEdge = this.confirmEdge = this.resetEdge = false;
+    this.throttleEdge = this.itemEdge = this.pauseEdge = this.confirmEdge = false;
 
     // 게임패드 (첫 번째 연결된 것)
     const pads = typeof navigator !== 'undefined' && navigator.getGamepads ? navigator.getGamepads() : [];
@@ -156,7 +149,6 @@ export class Input {
     o.lookBack = lookBack;
     o.pausePressed = pausePressed;
     o.confirmPressed = confirmPressed;
-    o.resetPressed = resetPressed;
     return o;
   }
 
@@ -175,8 +167,7 @@ function isGameKey(code: string): boolean {
     KEY_RIGHT.has(code) ||
     KEY_DRIFT.has(code) ||
     KEY_ITEM.has(code) ||
-    KEY_LOOKBACK.has(code) ||
-    KEY_RESET.has(code)
+    KEY_LOOKBACK.has(code)
   );
 }
 

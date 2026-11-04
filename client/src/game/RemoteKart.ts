@@ -1,4 +1,5 @@
 import type { CharacterDef } from '@shared/data/characters';
+import type { KartSkin } from '@shared/data/skins';
 import { KartSim } from '@shared/sim/KartSim';
 import { INTERPOLATION_DELAY_MS } from '@shared/config/network';
 import { KartView } from './KartView';
@@ -40,9 +41,10 @@ export class RemoteKart {
     readonly id: string,
     readonly character: CharacterDef,
     shadows: boolean,
+    skin?: KartSkin,
   ) {
     this.sim = new KartSim(character);
-    this.view = new KartView(character, shadows);
+    this.view = new KartView(character, shadows, skin);
     this.name = character.name;
     this.netId = id;
   }

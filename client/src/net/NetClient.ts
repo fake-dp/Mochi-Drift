@@ -8,6 +8,7 @@ export interface NetPlayer {
   id: string;
   name: string;
   characterId: CharacterId;
+  skinId: string;
   isBot: boolean;
   ownerId: string;
   connected: boolean;
@@ -92,9 +93,11 @@ export class NetClient {
     return this.state?.hostId === this.sessionId;
   }
 
+  skinId = 'classic';
+
   async createRoom(name: string, characterId: CharacterId): Promise<string> {
     const code = makeRoomCode();
-    const room = await this.client.create<NetRoomState>(ROOM_NAME, { name, characterId, code });
+    const room = await this.client.create<NetRoomState>(ROOM_NAME, { name, characterId, code, skinId: this.skinId });
     this.attach(room);
     return code;
   }
@@ -102,12 +105,12 @@ export class NetClient {
   async joinByCode(code: string, name: string, characterId: CharacterId): Promise<void> {
     const normalized = normalizeRoomCode(code);
     if (normalized.length < 4) throw new Error('방 코드는 4글자예요');
-    const room = await this.client.join<NetRoomState>(ROOM_NAME, { name, characterId, code: normalized });
+    const room = await this.client.join<NetRoomState>(ROOM_NAME, { name, characterId, code: normalized, skinId: this.skinId });
     this.attach(room);
   }
 
   async quickMatch(name: string, characterId: CharacterId): Promise<void> {
-    const room = await this.client.joinOrCreate<NetRoomState>(ROOM_NAME, { name, characterId, quick: true });
+    const room = await this.client.joinOrCreate<NetRoomState>(ROOM_NAME, { name, characterId, quick: true, skinId: this.skinId });
     this.attach(room);
   }
 

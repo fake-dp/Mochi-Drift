@@ -1,6 +1,7 @@
 import { Room, type Client } from '@colyseus/core';
 import { ArraySchema, MapSchema, Schema, type } from '@colyseus/schema';
 import { CHARACTERS, type CharacterId } from '@shared/data/characters';
+import { KART_SKINS } from '@shared/data/skins';
 import { ITEM_RULES } from '@shared/data/items';
 import { SERVER_TICK_RATE, RECONNECT_GRACE_SEC } from '@shared/config/network';
 import { Countdown, LapTracker, computeRanking, type RankEntry } from '@shared/race';
@@ -27,6 +28,7 @@ export class PlayerState extends Schema {
   @type('string') id = '';
   @type('string') name = '';
   @type('string') characterId: CharacterId = 'kong';
+  @type('string') skinId = 'classic';
   @type('boolean') isBot = false;
   /** 봇을 조종하는 클라이언트 (방장) */
   @type('string') ownerId = '';
@@ -183,6 +185,7 @@ export class RaceRoom extends Room<{ state: RaceState; metadata: { code: string;
     p.name = (options?.name ?? '').toString().slice(0, 12) || `친구${this.state.players.size + 1}`;
     const cid = options?.characterId;
     p.characterId = cid && CHARACTERS.some((c) => c.id === cid) ? cid : 'kong';
+    p.skinId = KART_SKINS.some((sk) => sk.id === options?.skinId) ? (options?.skinId as string) : 'classic';
     this.state.players.set(client.sessionId, p);
     if (!this.state.hostId) this.state.hostId = client.sessionId;
     // 레이스 중 입장은 관전 상태로 두고 다음 판부터 (완료 처리)

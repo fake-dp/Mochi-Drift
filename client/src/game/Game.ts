@@ -3,6 +3,7 @@ import { CHARACTERS, getCharacter, type CharacterDef, type CharacterId } from '@
 import { getTrack } from '@shared/track';
 import { RACE_KART_COUNT, type BotDifficulty } from '@shared/data/bots';
 import { STAGES, computeStars, getStage, isStageUnlocked, type StageDef } from '@shared/data/stages';
+import { KART_SKINS, getSkin, isSkinUnlocked, type KartSkin } from '@shared/data/skins';
 import { TUTORIAL_RULES } from '@shared/data/tutorial';
 import { GameLoop } from './GameLoop';
 import { createRenderer, watchResize } from './Renderer';
@@ -25,6 +26,7 @@ import { SettingsScreen } from '../ui/screens/SettingsScreen';
 import type { Screen } from '../ui/screens/Screen';
 import { TouchControls, isTouchDevice } from '../ui/TouchControls';
 import { QualityController } from './QualityController';
+import { audio } from '../audio';
 import { NetClient } from '../net/NetClient';
 import { OnlineRace } from './OnlineRace';
 import { MultiplayerScreen } from '../ui/screens/MultiplayerScreen';
@@ -32,8 +34,6 @@ import { LobbyScreen } from '../ui/screens/LobbyScreen';
 import { OnlineResultScreen, type OnlineStanding } from '../ui/screens/OnlineResultScreen';
 
 const FIXED_DT = 1 / 60;
-/** 스테이지 10 클리어 보상: 별빛 금색 카트 */
-const SPECIAL_KART_COLOR = '#ffd166';
 
 export type GameScreen = 'title' | 'menu' | 'characters' | 'stages' | 'race' | 'tutorial' | 'result' | 'settings' | 'multiplayer' | 'lobby' | 'online';
 
@@ -64,7 +64,7 @@ export class Game {
   characterId: CharacterId;
   autopilot: boolean;
   /** 마지막 결과 (스모크 확인용) */
-  lastResult: { summary: RaceSummaryData; stars: number; stageId: number | null } | null = null;
+  lastResult: { summary: RaceSummaryData; stars: number; stageId: number | null; timeAttack?: { newRecord: boolean; bestTime: number } } | null = null;
 
   private readonly params: URLSearchParams;
   private readonly loop: GameLoop;
@@ -72,6 +72,8 @@ export class Game {
   private readonly hint: ControlsHint;
   readonly touch: TouchControls | null = null;
   readonly isTouch: boolean;
+  /** 디버그·스모크용 오디오 엔진 접근 */
+  readonly audio = audio;
   private showcase: Showcase | null = null;
   private current: Screen | null = null;
   private busy = false;
@@ -87,6 +89,18 @@ export class Game {
     this.nickname = this.params.get('name') ?? this.save.state.nickname ?? '';
     this.input = new Input();
     this.isTouch = isTouchDevice();
+    // 오디오는 첫 입력 뒤에만 켤 수 있다
+    audio.enabled = this.save.state.settings.sound;
+    audio.bgmEnabled = this.save.state.settings.music;
+    const unlock = (): void => {
+      audio.unlock();
+      if (this.screen === 'title' || this.screen === 'menu' || this.screen === 'characters' || this.screen === 'stages' || this.screen === 'settings' || this.screen === 'multiplayer' || this.screen === 'lobby') audio.playBgm('menu');
+    };
+    window.addEventListener('pointerdown', unlock, { passive: true });
+    window.addEventListener('keydown', unlock);
+    uiRoot.addEventListener('click', (e) => {
+      if ((e.target as HTMLElement).closest('button')) audio.play('ui');
+    });
     // 터치 기기 첫 실행: 자동 가속을 기본으로 켠다 (기획서 §4)
     if (this.isTouch && !this.save.state.touchInit) {
       this.save.state.touchInit = true;
@@ -125,7 +139,7 @@ export class Game {
     const p = this.params;
     if (p.has('multi')) this.showMultiplayer();
     else if (p.has('race')) await this.startQuickRace();
-    else if (p.has('stage')) await this.startStage(Number(p.get('stage')));
+    else if (p.has('stage')) await this.startStage(Number(p.get('stage')), p.has('timeattack'));
     else if (p.has('tutorial')) await this.startTutorial();
     else this.showTitle();
     this.loop.start();
@@ -175,6 +189,7 @@ export class Game {
   showMenu(): void {
     this.teardownPlay();
     this.ensureShowcase();
+    if (audio.ready) audio.playBgm('menu');
     this.clearScreen();
     this.screen = 'menu';
     this.current = new MenuScreen(
@@ -197,13 +212,22 @@ export class Game {
   showCharacterSelect(next: () => void): void {
     this.clearScreen();
     this.screen = 'characters';
+    const stars = this.save.totalStars();
+    const special = Boolean(this.save.state.specialSkin);
     this.current = new CharacterSelectScreen(
       this.uiRoot,
       this.save.state.unlockedCharacters,
       this.characterId,
-      (id) => {
+      {
+        skins: KART_SKINS.map((sk) => ({ skin: sk, unlocked: isSkinUnlocked(sk, stars, special) })),
+        selected: this.currentSkin().id,
+      },
+      (id, skinId) => {
         this.characterId = id;
         this.save.setLastCharacter(id);
+        this.save.state.selectedSkin = skinId;
+        this.save.save();
+        if (this.net) this.net.skinId = skinId;
         next();
       },
       () => this.showMenu(),
@@ -220,6 +244,10 @@ export class Game {
       this.save.state.stages,
       (id) => void this.startStage(id),
       () => this.showMenu(),
+      {
+        timeAttack: this.save.state.timeAttack ?? {},
+        onTimeAttack: (id) => void this.startStage(id, true),
+      },
     );
   }
 
@@ -227,6 +255,15 @@ export class Game {
 
   private get character(): CharacterDef {
     return getCharacter(this.characterId);
+  }
+
+  /** 선택한 스킨 (해금되지 않았으면 기본) */
+  currentSkin(): KartSkin {
+    // `?skin=` 쿼리는 디버그용 (해금 무시)
+    const q = this.params.get('skin');
+    if (q) return getSkin(q);
+    const skin = getSkin(this.save.state.selectedSkin);
+    return isSkinUnlocked(skin, this.save.totalStars(), Boolean(this.save.state.specialSkin)) ? skin : getSkin('classic');
   }
 
   get quality() {
@@ -254,6 +291,7 @@ export class Game {
     this.screen = 'multiplayer';
     const net = this.net ?? new NetClient();
     this.net = net;
+    net.skinId = this.currentSkin().id;
     const screen = new MultiplayerScreen(this.uiRoot, this.nickname, net.url, {
       onCreate: (name) => void this.connect(screen, name, () => net.createRoom(name, this.characterId).then(() => undefined)),
       onJoin: (name, code) => void this.connect(screen, name, () => net.joinByCode(code, name, this.characterId)),
@@ -358,10 +396,11 @@ export class Game {
         autopilot: this.autopilot,
         steerAssist: this.save.state.settings.steerAssist,
         screenShake: this.save.state.settings.screenShake,
-        ...(this.save.state.specialSkin ? { playerKartColor: SPECIAL_KART_COLOR } : {}),
+          playerSkin: this.currentSkin(),
         onRaceEnd: (standings) => this.onOnlineRaceEnd(standings),
       });
       this.online = online;
+      audio.playBgm(online.track.theme);
       this.showPlayControls();
     } finally {
       this.busy = false;
@@ -416,6 +455,8 @@ export class Game {
       (settings) => {
         this.save.setSettings(settings);
         this.input.autoAccelerate = settings.autoAccelerate;
+        audio.setEnabled(settings.sound);
+        audio.setBgmEnabled(settings.music);
         this.touch?.setMirror(settings.mirrorTouch);
         this.touch?.setAutoAccelerate(settings.autoAccelerate);
       },
@@ -439,7 +480,7 @@ export class Game {
       items: p.get('items') !== '0',
       steerAssist: this.save.state.settings.steerAssist,
       screenShake: this.save.state.settings.screenShake,
-      ...(this.save.state.specialSkin ? { playerKartColor: SPECIAL_KART_COLOR } : {}),
+      playerSkin: this.currentSkin(),
       ...(laps !== undefined && laps >= 1 ? { laps: Math.floor(laps) } : {}),
       ...(seed !== undefined ? { seed } : {}),
       ...base,
@@ -451,20 +492,26 @@ export class Game {
     await this.launchRace(this.raceOptionsFromQuery({}), null);
   }
 
-  async startStage(stageId: number): Promise<void> {
+  /** 타임어택 모드로 들어간 스테이지 (결과 처리용) */
+  private timeAttackMode = false;
+
+  async startStage(stageId: number, timeAttack = false): Promise<void> {
     const stage = getStage(stageId);
     if (!stage.available) return this.showStageSelect();
     if (!isStageUnlocked(stage.id, this.save.starsByStage()) && !this.params.has('stage')) return this.showStageSelect();
+    this.timeAttackMode = timeAttack;
     const base: Partial<RaceOptions> = {
       track: getTrack(stage.trackId),
       laps: stage.laps,
       botDifficulty: stage.botDifficulty,
-      botCount: RACE_KART_COUNT - 1,
-      items: true,
+      botCount: this.timeAttackMode ? 0 : RACE_KART_COUNT - 1,
+      items: !this.timeAttackMode && stage.rules !== 'speed',
+      gauge: !this.timeAttackMode && stage.rules === 'speed',
+      ...(this.timeAttackMode ? { timeAttack: { ghost: this.save.state.timeAttack?.[stage.id]?.ghost ?? null } } : {}),
     };
     // 쿼리로 봇 수·랩을 줄여 테스트할 수 있게 (스테이지 기본값이 우선하되 명시 쿼리는 허용)
     const q = this.raceOptionsFromQuery({});
-    if (this.params.has('bots')) base.botCount = q.botCount;
+    if (this.params.has('bots') && !this.timeAttackMode) base.botCount = q.botCount;
     if (this.params.has('laps') && q.laps !== undefined) base.laps = q.laps;
     if (this.params.has('seed') && q.seed !== undefined) base.seed = q.seed;
     await this.launchRace({ ...q, ...base }, stage);
@@ -488,6 +535,7 @@ export class Game {
       );
       race.setRestartHandler(() => void this.restartRace());
       this.race = race;
+      audio.playBgm(options.track.theme);
       this.showPlayControls();
     } finally {
       this.busy = false;
@@ -495,7 +543,7 @@ export class Game {
   }
 
   private async restartRace(): Promise<void> {
-    if (this.stage) await this.startStage(this.stage.id);
+    if (this.stage) await this.startStage(this.stage.id, this.timeAttackMode);
     else await this.startQuickRace();
   }
 
@@ -505,7 +553,13 @@ export class Game {
     let record = null;
     let unlocked: CharacterDef | null = null;
     let nextStageId: number | null = null;
-    if (stage) {
+    let timeAttack: { newRecord: boolean; bestTime: number } | null = null;
+    if (stage && this.timeAttackMode) {
+      // 타임어택: 별·해금 없이 기록만
+      const prevBest = this.save.state.timeAttack?.[stage.id]?.bestTime ?? Infinity;
+      const newRecord = summary.ghost ? this.save.recordTimeAttack(stage.id, summary.totalTime, summary.ghost) : false;
+      timeAttack = { newRecord, bestTime: Math.min(prevBest, summary.totalTime) };
+    } else if (stage) {
       stars = computeStars(stage, {
         rank: summary.rank,
         totalTime: summary.totalTime,
@@ -517,6 +571,7 @@ export class Game {
         ledLastLap: summary.ledLastLap,
         pressHits: summary.pressHits,
         shortcutTaken: summary.shortcutTaken,
+        gaugeBoosts: summary.gaugeBoosts,
       });
       if (stars >= 1 && stage.id === 10 && !this.save.state.specialSkin) {
         this.save.state.specialSkin = true;
@@ -527,14 +582,14 @@ export class Game {
       const next = STAGES.find((s) => s.id === stage.id + 1);
       if (next && next.available && isStageUnlocked(next.id, this.save.starsByStage())) nextStageId = next.id;
     }
-    this.lastResult = { summary, stars, stageId: stage?.id ?? null };
+    this.lastResult = { summary, stars, stageId: stage?.id ?? null, ...(timeAttack ? { timeAttack } : {}) };
     this.screen = 'result';
     this.hint.setVisible(false);
     this.touch?.setVisible(false);
     this.clearScreen();
     this.current = new StageResultScreen(
       this.uiRoot,
-      { stage, summary, stars, record, unlocked, nextStageId },
+      { stage, summary, stars, record, unlocked, nextStageId, timeAttack },
       {
         onRetry: () => void this.restartRace(),
         onNext: () => void (nextStageId ? this.startStage(nextStageId) : this.showStageSelect()),
@@ -556,6 +611,7 @@ export class Game {
       });
       this.tutorial = tutorial;
       await tutorial.start();
+      audio.playBgm('field');
       this.showPlayControls();
     } finally {
       this.busy = false;

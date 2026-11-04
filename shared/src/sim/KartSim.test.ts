@@ -294,3 +294,37 @@ describe('KartSim 트랙 기믹 배율', () => {
     expect(slow.gripMult).toBe(1);
   });
 });
+
+describe('KartSim 스피드전 부스터 게이지', () => {
+  it('드리프트로 게이지가 차서 부스터를 보관하고(최대 2), 사용하면 부스트', () => {
+    const sim = new KartSim(getCharacter('kong'));
+    sim.gaugeEnabled = true;
+    run(sim, input({ throttle: 1 }), 3);
+    let earned = 0;
+    for (let i = 0; i < 60 * 12; i++) {
+      sim.step(input({ throttle: 1, steer: 1, drift: true }), DT);
+      if (sim.events.gaugeEarned) earned++;
+      if (sim.speed < KART_TUNING.driftCancelSpeed + 1) sim.speed = 25; // 긴 드리프트 유지
+    }
+    expect(earned).toBeGreaterThanOrEqual(2);
+    expect(sim.storedBoosts).toBe(KART_TUNING.gaugeMaxStored);
+    sim.step(input({ throttle: 1 }), DT); // 드리프트 종료 (미니 부스트)
+    run(sim, input({ throttle: 1 }), 3);
+    expect(sim.boosting).toBe(false);
+    expect(sim.useGaugeBoost()).toBe(true);
+    expect(sim.boosting).toBe(true);
+    expect(sim.storedBoosts).toBe(1);
+    sim.step(input({ throttle: 1 }), DT);
+    expect(sim.events.gaugeUsed).toBe(true);
+    sim.step(input({ throttle: 1 }), DT);
+    expect(sim.events.gaugeUsed).toBe(false);
+  });
+
+  it('게이지 규칙이 꺼져 있으면 차지도 쓰지도 않는다', () => {
+    const sim = new KartSim(getCharacter('kong'));
+    run(sim, input({ throttle: 1 }), 3);
+    run(sim, input({ throttle: 1, steer: 1, drift: true }), 2);
+    expect(sim.storedBoosts).toBe(0);
+    expect(sim.useGaugeBoost()).toBe(false);
+  });
+});

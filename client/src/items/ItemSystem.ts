@@ -25,7 +25,7 @@ export type { Inventory } from '@shared/sim/ItemWorld';
 
 /** Race·Tutorial 이 쓰는 이벤트 (카트 객체 참조로 변환) */
 export interface ItemEvent {
-  type: 'pickup' | 'use' | 'hit' | 'shield-pop' | 'eat' | 'target-hit' | 'projectile-gone' | 'blanket' | 'hug' | 'nap' | 'cloud';
+  type: 'pickup' | 'roulette' | 'use' | 'hit' | 'shield-pop' | 'eat' | 'target-hit' | 'projectile-gone' | 'blanket' | 'hug' | 'nap' | 'cloud';
   kart: ItemKart;
   item?: ItemId;
   by?: ItemKart;
@@ -228,8 +228,11 @@ export class ItemSystem {
         this.events.push({ type: 'pickup', kart });
         return;
       }
-      case 'roulette-done':
+      case 'roulette-done': {
+        const kart = this.karts.get(ev.id);
+        if (kart) this.events.push({ type: 'roulette', kart, item: ev.item });
         return;
+      }
       case 'use': {
         const kart = this.karts.get(ev.id);
         if (!kart) return;

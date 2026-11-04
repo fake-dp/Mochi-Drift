@@ -23,9 +23,122 @@ export async function runScenario(name, page, helpers) {
       return touchScenario(page, helpers);
     case 'stages2':
       return stages2Scenario(page, helpers);
+    case 'm8':
+      return m8Scenario(page, helpers);
     default:
       throw new Error(`알 수 없는 시나리오: ${name}`);
   }
+}
+
+// ------------------------------------------------------------------ M8
+
+/** 스킨·스피드전 게이지·타임어택 고스트·오디오·표정·수동 되돌리기 제거 확인 */
+async function m8Scenario(page, { sleep, outDir }) {
+  const base = page.url().split('?')[0];
+  const waitResult = async (label) => {
+    await page.waitForFunction(() => window.__mochi.screen === 'result', null, { timeout: 300000, polling: 300 });
+    await sleep(300);
+    await page.screenshot({ path: `${outDir}/smoke-m8-${label}.png` });
+  };
+
+  // 1) 스피드전(스테이지 9) + 체커 스킨
+  await page.goto(`${base}?debug&autopilot&bots=3&laps=1&seed=8&stage=9&skin=checker`);
+  await page.waitForFunction(() => window.__mochi?.race && window.__mochi.race.phase === 'racing', null, { timeout: 30000, polling: 100 });
+  // 오디오: 키 입력(사용자 제스처) 뒤 unlock 되는지
+  await page.keyboard.press('Space');
+  await sleep(300);
+  const speed = await page.evaluate(() => {
+    const g = window.__mochi;
+    const r = g.race;
+    return {
+      gauge: g.player.sim.gaugeEnabled,
+      items: r.options.items,
+      skin: r.options.playerSkin?.id,
+      gaugeHud: Boolean(document.querySelector('.hud-gauge')),
+      audioReady: g.audio.ready,
+      inputHasReset: 'reset' in g.input,
+    };
+  });
+  console.log('[smoke] m8 speed', speed);
+  if (!speed.gauge) throw new Error('스테이지 9 에서 부스터 게이지가 꺼져 있음');
+  if (speed.items) throw new Error('스피드전에서 아이템이 켜져 있음');
+  if (speed.skin !== 'checker') throw new Error(`스킨이 checker 가 아님: ${speed.skin}`);
+  if (!speed.gaugeHud) throw new Error('게이지 HUD 없음');
+  if (!speed.audioReady) throw new Error('키 입력 후에도 오디오가 unlock 되지 않음');
+  if (speed.inputHasReset) throw new Error('수동 되돌리기(reset) 입력이 아직 남아 있음');
+  await sleep(1500);
+  await page.screenshot({ path: `${outDir}/smoke-m8-speed-race.png` });
+  // 표정 API
+  const face = await page.evaluate(async () => {
+    const v = window.__mochi.player.view;
+    v.setExpression('first', 2);
+    await new Promise((r) => setTimeout(r, 200));
+    return v.expression;
+  });
+  if (face !== 'first') throw new Error(`표정이 바뀌지 않음: ${face}`);
+  // R 키는 아무 것도 하지 않아야 한다 (위치 점프 없음)
+  const before = await page.evaluate(() => ({ x: window.__mochi.player.sim.x, z: window.__mochi.player.sim.z, falls: window.__mochi.player.stats.falls }));
+  await page.keyboard.press('KeyR');
+  await sleep(250);
+  const after = await page.evaluate(() => ({ x: window.__mochi.player.sim.x, z: window.__mochi.player.sim.z, falls: window.__mochi.player.stats.falls }));
+  const jump = Math.hypot(after.x - before.x, after.z - before.z);
+  if (jump > 15) throw new Error(`R 키로 위치가 점프함 (${jump.toFixed(1)} m)`);
+  await waitResult('speed-result');
+  const sr = await page.evaluate(() => ({ stage: window.__mochi.lastResult.stageId, gaugeBoosts: window.__mochi.lastResult.summary.stats.gaugeBoosts, rank: window.__mochi.lastResult.summary.rank }));
+  console.log('[smoke] m8 speed result', sr);
+  if (sr.gaugeBoosts < 1) throw new Error('스피드전에서 게이지 부스터를 한 번도 쓰지 않음');
+
+  // 2) 타임어택: 첫 주행 = 신기록·고스트 저장
+  await page.goto(`${base}?debug&autopilot&laps=1&seed=8&stage=1&timeattack`);
+  await page.waitForFunction(() => window.__mochi?.race && window.__mochi.race.phase === 'racing', null, { timeout: 30000, polling: 100 });
+  const ta1 = await page.evaluate(() => ({ karts: window.__mochi.race.karts.length, items: window.__mochi.race.options.items, taHud: Boolean(document.querySelector('.hud-ta')), ghost: Boolean(window.__mochi.race.ghost) }));
+  console.log('[smoke] m8 time attack #1', ta1);
+  if (ta1.karts !== 1) throw new Error(`타임어택인데 카트가 ${ta1.karts}대`);
+  if (ta1.items) throw new Error('타임어택에 아이템이 켜져 있음');
+  if (!ta1.taHud) throw new Error('타임어택 HUD 모드가 아님');
+  if (ta1.ghost) throw new Error('첫 주행인데 고스트가 있음');
+  await waitResult('ta1-result');
+  const r1 = await page.evaluate(() => {
+    const g = window.__mochi;
+    const rec = g.save.state.timeAttack?.[1];
+    return { newRecord: g.lastResult.timeAttack?.newRecord, best: rec?.bestTime, samples: rec?.ghost?.samples.length ?? 0, text: document.querySelector('.result-screen')?.textContent ?? '' };
+  });
+  console.log('[smoke] m8 time attack #1 result', { newRecord: r1.newRecord, best: r1.best?.toFixed(2), samples: r1.samples });
+  if (!r1.newRecord) throw new Error('첫 타임어택이 신기록으로 저장되지 않음');
+  if (r1.samples < 40) throw new Error(`고스트 샘플이 너무 적음: ${r1.samples}`);
+  if (!r1.text.includes('신기록')) throw new Error('결과 화면에 신기록 표시 없음');
+
+  // 3) 타임어택 재주행: 저장된 고스트가 달린다
+  await page.goto(`${base}?debug&autopilot&laps=1&seed=8&stage=1&timeattack`);
+  await page.waitForFunction(() => window.__mochi?.race && window.__mochi.race.phase === 'racing', null, { timeout: 30000, polling: 100 });
+  await sleep(3000);
+  const ta2 = await page.evaluate(() => {
+    const r = window.__mochi.race;
+    const g = r.ghost;
+    return { ghost: Boolean(g), inScene: g ? g.view.root.parent === r.world.scene : false, x: g?.sim.x, z: g?.sim.z, px: window.__mochi.player.sim.x, pz: window.__mochi.player.sim.z };
+  });
+  console.log('[smoke] m8 time attack #2', ta2);
+  if (!ta2.ghost || !ta2.inScene) throw new Error('재주행에서 고스트가 씬에 없음');
+  await page.screenshot({ path: `${outDir}/smoke-m8-ghost.png` });
+  await waitResult('ta2-result');
+  const r2 = await page.evaluate(() => ({ ta: window.__mochi.lastResult.timeAttack, plays: window.__mochi.save.state.stages?.[1]?.plays ?? 0 }));
+  console.log('[smoke] m8 time attack #2 result', r2);
+  if (!r2.ta) throw new Error('재주행 결과에 타임어택 정보 없음');
+  if (r2.plays !== 0) throw new Error('타임어택이 스테이지 기록(plays)을 건드림');
+
+  // 4) 스테이지 선택 화면에 타임어택 버튼이 보이는지 (별 1 이상 스테이지)
+  await page.evaluate(() => {
+    const g = window.__mochi;
+    g.save.recordStage(1, { rank: 1, time: 60, stars: 1, bestLap: 60 });
+  });
+  await page.goto(`${base}?debug`);
+  await page.waitForFunction(() => Boolean(window.__mochi), null, { timeout: 15000 });
+  await page.evaluate(() => window.__mochi.showStageSelect());
+  await sleep(300);
+  const taBtn = await page.evaluate(() => document.querySelector('.stage-ta')?.textContent ?? '');
+  console.log('[smoke] m8 stage select TA button:', JSON.stringify(taBtn));
+  if (!taBtn.includes('타임어택') || !taBtn.includes('베스트')) throw new Error('스테이지 선택에 타임어택 베스트 표시 없음');
+  await page.screenshot({ path: `${outDir}/smoke-m8-stage-select.png` });
 }
 
 // ------------------------------------------------------------------ M7
@@ -102,6 +215,8 @@ export function scenarioQuery(name) {
       return '&race&bots=3&laps=1&seed=5';
     case 'stages2':
       return '&autopilot&bots=3&laps=1&seed=4&stage=4';
+    case 'm8':
+      return '&autopilot&bots=3&laps=1&seed=8&stage=9&skin=checker';
     default:
       return '';
   }
@@ -338,16 +453,16 @@ async function driveScenario(page, { sleep, outDir }) {
   if (lap.stats.instantBoosts < 1) throw new Error('순간 부스터가 한 번도 성공하지 못함');
   if (maxImpact > 12) throw new Error(`벽에 세게 충돌 (속도 손실 ${maxImpact.toFixed(1)} m/s)`);
 
-  // 4) R 로 되돌리기 → 마지막 체크포인트(복귀 지점)
+  // 4) 낙하 복귀 경로 확인 (수동 되돌리기 키는 없음 — 내부 API 로 복귀 지점 이동)
   await page.evaluate(() => {
     window.__mochi.autopilot = false;
+    window.__mochi.player.requestRespawn();
   });
-  await page.keyboard.press('KeyR');
   await sleep(300);
   const reset = await readSim(page);
   const dist = Math.hypot(reset.x - reset.respawnPose.x, reset.z - reset.respawnPose.z);
   console.log('[smoke] drive: reset dist from checkpoint', dist.toFixed(1));
-  if (dist > 2) throw new Error('되돌리기가 동작하지 않음');
+  if (dist > 2) throw new Error('복귀 지점 이동이 동작하지 않음');
 }
 
 // ------------------------------------------------------------------ M2

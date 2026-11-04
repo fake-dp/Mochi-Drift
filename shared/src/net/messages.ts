@@ -22,6 +22,8 @@ export type RaceRules = 'items' | 'speed';
 export interface JoinOptions {
   name: string;
   characterId: CharacterId;
+  /** 카트 스킨 */
+  skinId?: string;
   /** 빠른 매칭으로 들어온 방인지 (비공개 방 코드 방과 구분) */
   quick?: boolean;
   /** 방 코드로 입장 */

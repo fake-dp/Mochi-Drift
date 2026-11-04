@@ -12,6 +12,8 @@ import type { TrackPath } from '@shared/track';
 export interface AutopilotOptions {
   /** 코너에서 드리프트를 사용할 확률 0~1 */
   driftUse: number;
+  /** 드리프트를 시작하는 코너 크기(원하는 회전량). 스피드전에서는 낮춰 완만한 코너도 드리프트한다 */
+  driftThreshold: number;
   /** 드리프트 종료 직후 가속 재입력(순간 부스터) 시도 */
   instantBoost: boolean;
   /** 회전 각속도 이득 (오차 rad → rad/s) */
@@ -22,7 +24,7 @@ export interface AutopilotOptions {
   laneNoise: number;
 }
 
-export const DEFAULT_AUTOPILOT: AutopilotOptions = { driftUse: 1, instantBoost: true, gain: 3, laneOffset: 0, laneNoise: 0 };
+export const DEFAULT_AUTOPILOT: AutopilotOptions = { driftUse: 1, driftThreshold: 1.1, instantBoost: true, gain: 3, laneOffset: 0, laneNoise: 0 };
 
 const pose = { x: 0, y: 0, z: 0, heading: 0 };
 
@@ -46,6 +48,11 @@ export class Autopilot {
   ) {
     this.opts = { ...DEFAULT_AUTOPILOT, ...opts };
     this.rand = rand;
+  }
+
+  /** 스피드전 등에서 드리프트 적극성 조절 */
+  setDriftThreshold(v: number): void {
+    this.opts.driftThreshold = v;
   }
 
   compute(sim: KartSim, progress: number, dt: number): KartInput {
@@ -96,7 +103,7 @@ export class Autopilot {
       o.steer = clamp(desiredTurn / (T.steerRate * 0.8), -1, 1);
       this.driftHold = 0;
       // 큰 코너에서 드리프트 시작: 원하는 회전이 크고 속도가 충분할 때. 코너마다 사용 여부를 확률로 정한다.
-      const bigCorner = Math.abs(desiredTurn) > 1.1;
+      const bigCorner = Math.abs(desiredTurn) > this.opts.driftThreshold;
       if (!bigCorner) this.cornerDecided = false;
       else if (!this.cornerDecided) {
         this.cornerDecided = true;

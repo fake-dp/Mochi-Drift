@@ -21,14 +21,20 @@ export interface SaveState {
   touchInit?: boolean;
   /** 멀티플레이 닉네임 */
   nickname?: string;
-  /** 스테이지 10 클리어 보상: 특별 카트 스킨 */
+  /** 스테이지 10 클리어 보상: 별빛 스킨 해금 */
   specialSkin?: boolean;
+  /** 선택한 카트 스킨 */
+  selectedSkin?: string;
   settings: {
     autoAccelerate: boolean;
     screenShake: boolean;
     steerAssist: boolean;
     mirrorTouch: boolean;
+    sound: boolean;
+    music: boolean;
   };
+  /** 타임어택 기록 (스테이지별 베스트 + 고스트) */
+  timeAttack?: Record<number, { bestTime: number; ghost: { characterId: string; skinId: string; interval: number; samples: number[]; time: number } }>;
 }
 
 const KEY = 'mochi-drift.save';
@@ -41,7 +47,7 @@ function defaultState(): SaveState {
     unlockedCharacters: CHARACTERS.filter((c) => c.unlockedByDefault).map((c) => c.id),
     stages: {},
     lastCharacter: 'kong',
-    settings: { autoAccelerate: false, screenShake: true, steerAssist: false, mirrorTouch: false },
+    settings: { autoAccelerate: false, screenShake: true, steerAssist: false, mirrorTouch: false, sound: true, music: true },
   };
 }
 
@@ -133,6 +139,15 @@ export class SaveData {
     this.state.stages[stageId] = rec;
     this.save();
     return rec;
+  }
+
+  /** 타임어택 기록 갱신. @returns 신기록이면 true */
+  recordTimeAttack(stageId: number, time: number, ghost: { characterId: string; skinId: string; interval: number; samples: number[]; time: number }): boolean {
+    const prev = this.state.timeAttack?.[stageId];
+    if (prev && prev.bestTime <= time) return false;
+    this.state.timeAttack = { ...(this.state.timeAttack ?? {}), [stageId]: { bestTime: time, ghost } };
+    this.save();
+    return true;
   }
 
   setTutorialDone(): void {

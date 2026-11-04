@@ -17,6 +17,7 @@ import {
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { CharacterDef } from '@shared/data/characters';
 import type { KartSim } from '@shared/sim/KartSim';
+import { getSkin, type KartSkin } from '@shared/data/skins';
 
 /**
  * 코드 생성 카트 + 캐릭터 모델 (떡 모양 카트 위의 동글한 친구).
@@ -47,8 +48,8 @@ function colored(geom: BufferGeometry, color: Color): BufferGeometry {
   return geom;
 }
 
-function bodyGeometry(kartColor: Color): BufferGeometry {
-  const key = kartColor.getHexString();
+function bodyGeometry(kartColor: Color, accent: Color, stripe: boolean): BufferGeometry {
+  const key = `${kartColor.getHexString()}-${accent.getHexString()}-${stripe ? 1 : 0}`;
   const cached = bodyGeomCache.get(key);
   if (cached) return cached;
   const chassis = new BoxGeometry(1.5, 0.45, 2.1);
@@ -58,7 +59,17 @@ function bodyGeometry(kartColor: Color): BufferGeometry {
   bumper.translate(0, 0.42, 1.0);
   const seat = new BoxGeometry(1.1, 0.35, 0.9);
   seat.translate(0, 0.75, -0.35);
-  const merged = mergeGeometries([colored(chassis, kartColor), colored(bumper, kartColor), colored(seat, new Color('#6b4e7a'))], false);
+  const parts = [colored(chassis, kartColor), colored(bumper, kartColor), colored(seat, accent)];
+  if (stripe) {
+    // 차체 가운데 세로 줄무늬 + 뒤 스포일러 띠
+    const band = new BoxGeometry(0.42, 0.47, 2.12);
+    band.translate(0, 0.45, 0);
+    parts.push(colored(band, accent));
+    const tail = new BoxGeometry(1.5, 0.12, 0.3);
+    tail.translate(0, 0.72, -1.0);
+    parts.push(colored(tail, accent));
+  }
+  const merged = mergeGeometries(parts, false);
   bodyGeomCache.set(key, merged);
   return merged;
 }
@@ -89,6 +100,8 @@ function mochiGeometry(color: Color): BufferGeometry {
   return merged;
 }
 
+export type Expression = 'idle' | 'boost' | 'hit' | 'overtake' | 'first' | 'last';
+
 export class KartView {
   readonly root = new Group();
   /** 기울기·점프·말랑 애니메이션용 */
@@ -100,6 +113,12 @@ export class KartView {
   private readonly tears: Mesh;
   private readonly blanket: Mesh;
   private readonly zz: Mesh;
+  private readonly mouth: Mesh;
+  private readonly lids: Mesh;
+  /** 표정: 대기/부스트/피격/역전/1등/꼴찌 (기획서 §3) */
+  expression: Expression = 'idle';
+  private expressionTimer = 0;
+  private bounce = 0;
   private readonly wheelDummy = new Object3D();
   private readonly wheelMatrix = new Matrix4();
   private wheelSpin = 0;
@@ -123,12 +142,13 @@ export class KartView {
   private flipAmount = 0;
   private time = Math.random() * 10;
 
-  constructor(character: CharacterDef, shadows: boolean, kartColorOverride?: string) {
+  constructor(character: CharacterDef, shadows: boolean, skin: KartSkin = getSkin('classic')) {
     const tone = new Color(character.color);
-    const kartColor = kartColorOverride ? new Color(kartColorOverride) : tone.clone().lerp(new Color('#ff8aa6'), 0.35);
+    const kartColor = skin.body ? new Color(skin.body) : tone.clone().lerp(new Color('#ff8aa6'), 0.35);
+    const accent = new Color(skin.accent);
 
     sharedBodyMat ??= new MeshToonMaterial({ vertexColors: true });
-    const bodyMesh = new Mesh(bodyGeometry(kartColor), sharedBodyMat);
+    const bodyMesh = new Mesh(bodyGeometry(kartColor, accent, skin.stripe), sharedBodyMat);
     bodyMesh.castShadow = shadows;
 
     this.mochi = new Mesh(mochiGeometry(tone), sharedBodyMat);
@@ -189,6 +209,21 @@ export class KartView {
     this.zz = new Mesh(zzGeom, new MeshToonMaterial({ color: '#c9c3e6' }));
     this.zz.position.set(0.5, 2.0, -0.2);
     this.zz.visible = false;
+    // 입·눈꺼풀 (표정용). 눈은 병합 지오메트리라 눈꺼풀을 덮어 감은 눈을 표현
+    this.mouth = new Mesh(new BoxGeometry(0.16, 0.05, 0.05), new MeshToonMaterial({ color: '#2d2330' }));
+    this.mouth.position.set(0, -0.12, 0.62);
+    this.mochi.add(this.mouth);
+    const lidGeom = mergeGeometries(
+      [-0.22, 0.22].map((sx) => {
+        const g = new BoxGeometry(0.22, 0.05, 0.08);
+        g.translate(sx, 0.12, 0.6);
+        return g;
+      }),
+      false,
+    );
+    this.lids = new Mesh(lidGeom, new MeshToonMaterial({ color: character.color }));
+    this.lids.visible = false;
+    this.mochi.add(this.lids);
     this.body.add(bodyMesh, this.mochi, this.wheels, this.flames, this.blanket, this.zz);
     this.root.add(this.body, this.shield);
     this.root.rotation.order = 'YXZ';
@@ -197,6 +232,13 @@ export class KartView {
   /** 드리프트 시작 시 깡총 */
   hop(): void {
     this.hopVel = 3.2;
+  }
+
+  /** 일시적 표정 (역전·1등·꼴찌·피격). 지속 후 자동 복귀 */
+  setExpression(e: Expression, duration = 1.5): void {
+    this.expression = e;
+    this.expressionTimer = duration;
+    if (e === 'overtake' || e === 'first') this.bounce = 1;
   }
 
   /** 고정 스텝 후 호출: 보간용 이전/현재 상태 저장 */
@@ -290,13 +332,50 @@ export class KartView {
 
     // 캐릭터 말랑: 부스트 중엔 뒤로 쭉, 착지 땐 납작, 울 땐 떨림, 냠냠 땐 통통
     const stretch = sim.boosting ? 1.12 : 1;
-    let wob = 1;
+    let wob = 1 + Math.sin(this.bounce * Math.PI * 3) * this.bounce * 0.12;
     if (sim.stunned) wob = 1 + Math.abs(Math.sin(this.time * 14)) * 0.12;
     else if (sim.crying) wob = 1 + Math.sin(this.time * 30) * 0.03;
     this.mochi.scale.set(sq * wob, (1 / sq) * (sim.stunned ? 1 / wob : 1), stretch);
     this.mochi.rotation.x = sim.boosting ? -0.15 : 0;
     this.mochi.rotation.z = sim.crying ? Math.sin(this.time * 20) * 0.08 : 0;
     this.tears.visible = sim.crying;
+
+    // 표정
+    if (this.expressionTimer > 0) {
+      this.expressionTimer -= dt;
+      if (this.expressionTimer <= 0) this.expression = 'idle';
+    }
+    const auto: Expression = sim.crying || sim.stunned ? 'hit' : sim.boosting ? 'boost' : this.expression;
+    const m = this.mouth;
+    const lidsOn = auto === 'hit' || (auto === 'last' && Math.sin(this.time * 2) > 0.6);
+    this.lids.visible = lidsOn;
+    switch (auto) {
+      case 'boost':
+        m.scale.set(1.3, 3.2, 1); // 입 크게 "오"
+        m.rotation.z = 0;
+        break;
+      case 'hit':
+        m.scale.set(1.8, 1.2 + Math.abs(Math.sin(this.time * 24)) * 1.2, 1); // 엉엉
+        m.rotation.z = Math.sin(this.time * 18) * 0.25;
+        break;
+      case 'overtake':
+      case 'first':
+        m.scale.set(2.4, 1.4, 1); // 활짝
+        m.rotation.z = 0;
+        m.position.y = -0.1;
+        break;
+      case 'last':
+        m.scale.set(1.4, 0.8, 1); // 시무룩
+        m.rotation.z = Math.PI;
+        m.position.y = -0.16;
+        break;
+      default:
+        m.scale.set(1, 1, 1);
+        m.rotation.z = 0;
+        m.position.y = -0.12;
+        break;
+    }
+    this.bounce = Math.max(0, this.bounce - dt * 2.2);
     this.blanket.visible = sim.blanketed;
     if (sim.blanketed) this.blanket.rotation.y = Math.sin(this.time * 6) * 0.1;
     this.zz.visible = sim.napping;

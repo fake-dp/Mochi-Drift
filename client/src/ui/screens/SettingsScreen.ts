@@ -15,6 +15,8 @@ export class SettingsScreen extends Screen {
       <div class="panel dialog settings">
         <h1 class="title">설정</h1>
         <div class="settings-list">
+          ${row('sound', '효과음', '엔진·드리프트·아이템 소리')}
+          ${row('music', '배경 음악', '맵마다 다른 BGM')}
           ${row('autoAccelerate', '자동 가속', '가속을 누르지 않아도 달려요')}
           ${row('steerAssist', '조향 보조', '벽에 가까워지면 살짝 안쪽으로')}
           ${row('screenShake', '화면 흔들림', '충돌 시 카메라 흔들림')}

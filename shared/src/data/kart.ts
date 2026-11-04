@@ -67,6 +67,11 @@ export const KART_TUNING = {
   /** 부스트 중 가속도 */
   boostAccel: 45,
 
+  /** 스피드전 부스터 게이지: 드리프트 충전 1초당 차는 양 (3초 드리프트 ≈ 1개), 최대 보관 수, 사용 시 부스트 지속 */
+  gaugeFillPerChargeSec: 0.34,
+  gaugeMaxStored: 2,
+  gaugeBoostDuration: 1.6,
+
   /** 출발 부스터 지속시간 (카운트다운 GO 직전 타이밍) */
   startBoostDuration: 1.0,
   /** GO 이전에 이 시간 안에 가속을 누르고 있으면 출발 부스터 */

@@ -3,7 +3,7 @@ import { STAGES, computeStars, getStage, isStageUnlocked, type RaceSummary } fro
 import { TUTORIAL_STEPS } from './tutorial';
 import { TRACKS } from '../track';
 
-const base: RaceSummary = { rank: 1, totalTime: 100, wallHits: 0, driftBoosts: 0, instantBoosts: 0, hitsTaken: 0, falls: 0, ledLastLap: false, pressHits: 0, shortcutTaken: false };
+const base: RaceSummary = { rank: 1, totalTime: 100, wallHits: 0, driftBoosts: 0, instantBoosts: 0, hitsTaken: 0, falls: 0, ledLastLap: false, pressHits: 0, shortcutTaken: false, gaugeBoosts: 0 };
 
 describe('stages', () => {
   it('10개 전부 플레이 가능하고 트랙이 등록되어 있다', () => {
@@ -19,6 +19,9 @@ describe('stages', () => {
     expect(computeStars(getStage(7), { ...base, falls: 0 })).toBe(3);
     expect(computeStars(getStage(8), { ...base, ledLastLap: true })).toBe(3);
     expect(computeStars(getStage(10), { ...base, totalTime: 171 })).toBe(2);
+    expect(getStage(9).rules).toBe('speed');
+    expect(computeStars(getStage(9), { ...base, gaugeBoosts: 2 })).toBe(3);
+    expect(computeStars(getStage(9), { ...base, gaugeBoosts: 1 })).toBe(2);
   });
 
   it('별: 완주 1 / 3위 이내 2 / 1위+조건 3', () => {

@@ -32,6 +32,10 @@ export interface KartEvents {
   hit: HitKind | null;
   /** 보호막이 공격을 막고 터졌다 */
   shieldPopped: boolean;
+  /** 스피드전: 부스터 게이지가 차서 1개 획득 */
+  gaugeEarned: boolean;
+  /** 스피드전: 보관한 부스터 사용 */
+  gaugeUsed: boolean;
 }
 
 /** 피격 종류: 울음(감속+조향 흔들림) / 냠냠(정지) / 이불(조향 둔화+감속) / 꽉 안기(감속) / 졸음(짧은 감속) */
@@ -102,6 +106,12 @@ export class KartSim {
   pushZ = 0;
   /** 외부 속도 배율 (봇 난이도·러버밴딩). 플레이어는 1 */
   externalSpeedMult = 1;
+  /** 스피드전 규칙: 드리프트로 게이지를 채워 부스터를 보관 (기획서 §5.2) */
+  gaugeEnabled = false;
+  /** 게이지 0~1 */
+  boostGauge = 0;
+  /** 보관한 부스터 수 (최대 gaugeMaxStored) */
+  storedBoosts = 0;
   /** 상태 효과 연출용 누적 시간 */
   private effectTime = 0;
 
@@ -112,6 +122,8 @@ export class KartSim {
     boostStarted: false,
     hit: null,
     shieldPopped: false,
+    gaugeEarned: false,
+    gaugeUsed: false,
   };
 
   private readonly speedMult: number;
@@ -269,6 +281,18 @@ export class KartSim {
     this.flowZ = 0;
   }
 
+  /** 스피드전: 보관한 부스터 사용. @returns 사용했는지 */
+  private pendingGaugeUsed = false;
+
+  useGaugeBoost(): boolean {
+    if (!this.gaugeEnabled || this.storedBoosts <= 0 || !this.controlEnabled || this.stunTimer > 0) return false;
+    this.storedBoosts -= 1;
+    this.applyBoost(KART_TUNING.gaugeBoostDuration);
+    // 보통 step 직전에 호출되므로 다음 step 의 이벤트로 보고한다
+    this.pendingGaugeUsed = true;
+    return true;
+  }
+
   /** 외부에서 부스트 부여 (출발 부스터, 아이템) */
   applyBoost(duration: number): void {
     if (this.boostTimer <= 0) this.events.boostStarted = true;
@@ -286,6 +310,9 @@ export class KartSim {
     ev.boostStarted = false;
     ev.hit = null;
     ev.shieldPopped = false;
+    ev.gaugeEarned = false;
+    ev.gaugeUsed = this.pendingGaugeUsed;
+    this.pendingGaugeUsed = false;
 
     const T = KART_TUNING;
     this.effectTime += dt;
@@ -362,6 +389,16 @@ export class KartSim {
       const chargeGain = (minRatio + (1 - minRatio) * Math.max(0, tightness)) * T.driftChargeRate * this.chargeMult;
       this.driftCharge += chargeGain * dt;
       this.driftLevel = driftLevelFor(this.driftCharge);
+      // 스피드전: 드리프트가 게이지를 채운다
+      if (this.gaugeEnabled && this.storedBoosts < T.gaugeMaxStored) {
+        this.boostGauge += chargeGain * dt * T.gaugeFillPerChargeSec;
+        if (this.boostGauge >= 1) {
+          this.boostGauge -= 1;
+          this.storedBoosts += 1;
+          ev.gaugeEarned = true;
+          if (this.storedBoosts >= T.gaugeMaxStored) this.boostGauge = 0;
+        }
+      }
     } else {
       const speedRatio = clamp(absSpeed / this.maxSpeed, 0, 1);
       const lowSpeedFactor = clamp(absSpeed / T.steerFullSpeed, 0, 1);

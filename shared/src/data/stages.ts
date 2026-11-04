@@ -32,6 +32,8 @@ export interface StageDef {
   unlockCharacter?: CharacterId;
   /** 플레이 가능 여부 (M4: 1~3) */
   available: boolean;
+  /** 규칙: 아이템전(기본) / 스피드전(아이템 없음, 부스터 게이지) */
+  rules?: 'items' | 'speed';
 }
 
 export const STAGES: readonly StageDef[] = [
@@ -43,7 +45,7 @@ export const STAGES: readonly StageDef[] = [
   { id: 6, name: '눈사람 마을', trackId: 'snow', laps: 3, botDifficulty: 3, gimmick: '빙판, 눈덩이', star3: { type: 'instant-boosts-min', value: 5 }, star3Text: '순간 부스터 5회', unlockCharacter: 'bbojjak', available: true },
   { id: 7, name: '눈사람 마을 정상', trackId: 'snow-peak', laps: 3, botDifficulty: 4, gimmick: '좁은 절벽길', star3: { type: 'falls-max', value: 0 }, star3Text: '낙하 0회', available: true },
   { id: 8, name: '밤의 장난감방', trackId: 'toyroom', laps: 3, botDifficulty: 4, gimmick: '움직이는 블록', star3: { type: 'lead-last-lap' }, star3Text: '1위로 마지막 랩 유지', unlockCharacter: 'kkomul', available: true },
-  { id: 9, name: '폭풍 구름길', trackId: 'storm', laps: 3, botDifficulty: 5, gimmick: '바람, 번개', star3: { type: 'instant-boosts-min', value: 8 }, star3Text: '순간 부스터 8회 (부스트 게이지는 M8)', available: true },
+  { id: 9, name: '폭풍 구름길', trackId: 'storm', laps: 3, botDifficulty: 5, gimmick: '바람, 번개 · 스피드전', star3: { type: 'gauge-boosts-min', value: 2 }, star3Text: '부스트 게이지 2회 이상 사용', available: true, rules: 'speed' },
   { id: 10, name: '별빛 레인보우', trackId: 'rainbow', laps: 3, botDifficulty: 5, gimmick: '모든 기믹 + 중력 반전', star3: { type: 'time-under', value: 170 }, star3Text: '1위 + 2:50 안에 완주', available: true },
 ];
 
@@ -68,6 +70,8 @@ export interface RaceSummary {
   pressHits: number;
   /** 지름길을 지났는지 */
   shortcutTaken: boolean;
+  /** 스피드전 부스터 게이지 사용 횟수 */
+  gaugeBoosts: number;
 }
 
 export function star3Met(cond: Star3Condition, r: RaceSummary): boolean {
@@ -91,7 +95,7 @@ export function star3Met(cond: Star3Condition, r: RaceSummary): boolean {
     case 'shortcut':
       return r.shortcutTaken;
     case 'gauge-boosts-min':
-      return false; // 부스트 게이지는 M8 스피드전에서
+      return r.gaugeBoosts >= cond.value;
     default:
       return false;
   }

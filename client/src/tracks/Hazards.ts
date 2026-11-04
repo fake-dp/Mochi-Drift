@@ -171,7 +171,7 @@ export class Hazards {
   /**
    * 카트 한 대에 기믹 적용 (sim.step 직전). 그립·속도 배율·흐름을 설정하고 피격을 처리한다.
    */
-  apply(kart: PlayerKart, dt: number): void {
+  apply(kart: PlayerKart, _dt: number): void {
     const sim = kart.sim;
     const f = this.frac(kart.progress);
     const lateral = kart.lateral;

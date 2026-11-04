@@ -13,6 +13,8 @@ export interface StageResultInfo {
   unlocked: CharacterDef | null;
   /** 다음 스테이지가 있고 열렸으면 */
   nextStageId: number | null;
+  /** 타임어택 결과 */
+  timeAttack?: { newRecord: boolean; bestTime: number } | null;
 }
 
 export interface StageResultHandlers {
@@ -39,14 +41,20 @@ export class StageResultScreen extends Screen {
         </div></div>`
       : '';
     const unlock = info.unlocked ? `<div class="result-unlock">새 친구 해금! <b>${info.unlocked.name}</b> (${info.unlocked.motif})</div>` : '';
+    const ta = info.timeAttack
+      ? `<div class="result-unlock ${info.timeAttack.newRecord ? '' : 'muted'}">${info.timeAttack.newRecord ? '신기록!' : '베스트'} ${formatTime(info.timeAttack.bestTime)}${info.timeAttack.newRecord ? ' · 고스트 저장' : ''}</div>`
+      : '';
+    const confetti = r.rank === 1 ? `<div class="confetti">${Array.from({ length: 24 }, (_, i) => `<i style="--i:${i}"></i>`).join('')}</div>` : '';
     const recordLine = info.record ? `<p class="result-record">최고 기록 ${info.record.bestRank}위 · ${formatTime(info.record.bestTime)} · 플레이 ${info.record.plays}회</p>` : '';
     this.el.innerHTML = `
+      ${confetti}
       <div class="panel result result-stage">
-        <p class="result-kicker">${stage ? `스테이지 ${stage.id} · ` : ''}${r.trackName} · ${r.characterName}</p>
+        <p class="result-kicker">${stage ? `스테이지 ${stage.id} · ` : ''}${info.timeAttack ? '타임어택 · ' : ''}${r.trackName} · ${r.characterName}</p>
         <h1 class="title">${r.rank === 1 ? '1등!' : '완주!'}</h1>
         <div class="result-rank">${formatRank(r.rank)}<span>/ ${r.total}</span></div>
-        ${starRow}
+        ${info.timeAttack ? '' : starRow}
         ${unlock}
+        ${ta}
         <div class="result-total"><span>총 시간</span><b>${formatTime(r.totalTime)}</b></div>
         <ul class="result-laps">${laps}</ul>
         ${standings}

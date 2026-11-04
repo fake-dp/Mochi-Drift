@@ -1,5 +1,6 @@
 import { Color, Fog, Vector3 } from 'three';
 import { getCharacter, type CharacterDef } from '@shared/data/characters';
+import { getSkin, type KartSkin } from '@shared/data/skins';
 import { KART_TUNING } from '@shared/data/kart';
 import { RACE_RULES } from '@shared/data/race';
 import { CLIENT_SEND_RATE, type BotNetState, type KartNetState, type ServerEvent } from '@shared/net/messages';
@@ -12,6 +13,8 @@ import { ItemSystem } from '../items/ItemSystem';
 import type { NetClient, NetPlayer } from '../net/NetClient';
 import { buildTrack } from '../tracks/TrackBuilder';
 import { Hazards } from '../tracks/Hazards';
+import { SPEED_MODE_DRIFT_THRESHOLD } from '@shared/data/bots';
+import { audio } from '../audio';
 import { Hud } from '../ui/Hud';
 import { PauseScreen } from '../ui/PauseScreen';
 import { formatTime } from '../ui/format';
@@ -29,7 +32,7 @@ export interface OnlineRaceOptions {
   autopilot: boolean;
   steerAssist: boolean;
   screenShake: boolean;
-  playerKartColor?: string;
+  playerSkin?: KartSkin;
   /** 서버가 raceEnd 를 보냈을 때 */
   onRaceEnd: (standings: Array<{ id: string; rank: number; time: number | null }>) => void;
 }
@@ -131,11 +134,12 @@ export class OnlineRace {
     // 내 카트 (서버가 준 그리드 위치)
     const me = net.me();
     const spawn: Pose = me ? { x: me.x, y: me.y, z: me.z, heading: me.heading } : { x: 0, y: 0, z: 0, heading: 0 };
-    this.player = new PlayerKart(options.character, physics, this.path, data.width / 2, quality.shadows, spawn, options.playerKartColor);
+    this.player = new PlayerKart(options.character, physics, this.path, data.width / 2, quality.shadows, spawn, options.playerSkin);
     this.player.isPlayer = true;
     this.player.netId = net.sessionId;
     this.player.name = me?.name ?? options.character.name;
     this.player.sim.controlEnabled = false;
+    this.player.sim.gaugeEnabled = state.rules === 'speed';
     this.player.surfaceHook = (k, dt) => this.hazards.apply(k, dt);
     world.scene.add(this.player.view.root);
     this.items?.register(this.player);
@@ -189,17 +193,19 @@ export class OnlineRace {
           kart.netId = id;
           kart.name = p.name;
           kart.sim.controlEnabled = this.phase === 'racing';
+          kart.sim.gaugeEnabled = this.net.state?.rules === 'speed';
           kart.surfaceHook = (k, dt2) => this.hazards.apply(k, dt2);
           this.world.scene.add(kart.view.root);
           this.items?.register(kart);
           const driver = new BotDriver(kart, this.path, 3, (Math.random() - 0.5) * (this.track.width - 6));
           driver.useHandler = (k) => this.net.send('botUse', { id: k.netId });
+          if (this.net.state?.rules === 'speed') driver.autopilot.setDriftThreshold(SPEED_MODE_DRIFT_THRESHOLD);
           this.bots.set(id, { kart, driver });
         }
       } else {
         if (this.bots.has(id)) this.dropBot(id);
         if (!this.remotes.has(id)) {
-          const r = new RemoteKart(id, getCharacter(p.characterId), this.quality.shadows);
+          const r = new RemoteKart(id, getCharacter(p.characterId), this.quality.shadows, getSkin(p.skinId));
           r.name = p.name;
           r.snapTo(p.x, p.y, p.z, p.heading);
           this.world.scene.add(r.view.root);
@@ -256,9 +262,12 @@ export class OnlineRace {
       }
       const elapsed = (this.serverNow - state.countdownAt) / 1000;
       this.countdown.syncTo(elapsed - dt);
+      const prevNumber = this.countdown.number;
       const go = this.countdown.update(dt, input.throttle > 0);
       const n = this.countdown.number;
       if (n !== null) this.hud.showCenter(String(n), '', `count${n}`, 1.0);
+      if (n !== null && n !== prevNumber) audio.play('count');
+      if (go) audio.play('go');
       if (go || state.phase === 'racing') {
         this.phase = 'racing';
         this.raceTime = Math.max(0, elapsed - this.countdown.goTime);
@@ -277,9 +286,15 @@ export class OnlineRace {
     }
 
     const total = state.players.size;
-    if (input.resetPressed && this.phase === 'racing') this.player.requestRespawn();
     this.hazards.update(dt, this.raceTime);
 
+    // 스피드전: 부스터 게이지 (로컬 판정 — 부스트는 로컬 상태)
+    if (!this.items && this.phase === 'racing' && this.player.sim.gaugeEnabled) {
+      if ((!this.autopilot && input.itemPressed) || (this.autopilot && this.player.sim.storedBoosts > 0 && !this.player.sim.boosting && !this.player.sim.drifting)) {
+        if (this.player.sim.useGaugeBoost()) this.hud.showCenter('부스터!', '', `gauge${this.raceTime.toFixed(1)}`, 0.7, 'go');
+      }
+      for (const b of this.bots.values()) if (b.kart.sim.storedBoosts > 0 && !b.kart.sim.boosting && !b.kart.sim.drifting && Math.random() < dt * 0.5) b.kart.sim.useGaugeBoost();
+    }
     // 아이템 사용 요청
     if (this.items && this.phase === 'racing') {
       const held = this.items.heldItem(this.player);
@@ -331,6 +346,17 @@ export class OnlineRace {
     }
     for (const b of this.bots.values()) b.kart.postStep();
     if (player.lastImpact > 4 && this.options.screenShake) this.camera.bump(Math.min(1, player.lastImpact / 20));
+    if (player.lastImpact > 6) audio.play('bump');
+    {
+      const ev = player.sim.events;
+      if (ev.driftStarted) audio.play('drift1');
+      if (ev.driftEnded !== null && ev.driftEnded > 0) audio.play('boost');
+      if (ev.instantBoost) audio.play('instant');
+      if (ev.gaugeEarned) audio.play('gauge');
+      if (ev.hit === 'cry' || ev.hit === 'blanket' || ev.hit === 'hug') audio.play('hit');
+      if (ev.hit === 'eat' || ev.hit === 'nap') audio.play('eat');
+      if (ev.shieldPopped) audio.play('pop');
+    }
     player.view.syncFromSim(player.sim, kartInput.steer);
     for (const b of this.bots.values()) b.kart.view.syncFromSim(b.kart.sim, 0);
 
@@ -378,6 +404,16 @@ export class OnlineRace {
     // 서버 순위·랩 반영
     if (me) {
       if (me.rank !== this.rank) {
+        if (this.phase === 'racing' && me.rank < this.rank) {
+          audio.play('overtake');
+          if (me.rank === 1) {
+            player.view.setExpression('first', 2.0);
+            this.hud.showCenter('1등!', '', `first${this.raceTime.toFixed(1)}`, 1.0, 'go');
+          } else {
+            player.view.setExpression('overtake', 1.5);
+            this.hud.showCenter('역전!', `${me.rank}위`, `ovt${this.raceTime.toFixed(1)}`, 0.9, 'small');
+          }
+        }
         this.rank = me.rank;
         this.hud.setRank(me.rank, total);
       }
@@ -432,6 +468,7 @@ export class OnlineRace {
         break;
       case 'lap':
         if (ev.id === this.net.sessionId) {
+          audio.play('lap');
           this.lapTimes.push(ev.lapTime);
           this.lapStart = this.raceTime;
           const laps = this.net.state?.laps ?? 3;
@@ -455,6 +492,8 @@ export class OnlineRace {
     if (this.phase === 'finished') return;
     this.phase = 'finished';
     this.finishTime = time;
+    audio.play('finish');
+    this.player.view.setExpression(this.rank === 1 ? 'first' : 'overtake', 4);
     this.hud.showCenter('완주!', `${this.rank}위 · ${formatTime(time)}`, 'finish', RACE_RULES.resultDelaySec, '');
   }
 
@@ -485,6 +524,7 @@ export class OnlineRace {
     this.camera.flipped = player.flipped;
     for (const r of this.remotes.values()) r.view.update(r.sim, alpha, frameDt);
     this.visualPos.copy(player.view.root.position);
+    audio.updateEngine(player.sim.speed, player.sim.drifting, player.sim.boosting, this.phase !== 'countdown');
     this.camera.update(player.sim, this.visualPos, player.view.root.rotation.y, this.lookBack, frameDt);
     this.world.sun.position.set(this.visualPos.x + 40, 70, this.visualPos.z + 30);
     this.world.sun.target.position.copy(this.visualPos);
@@ -494,6 +534,7 @@ export class OnlineRace {
       const inv = this.items.inventory(player);
       this.hud.setItems(inv.slots, inv.rouletteTimer, frameDt);
     }
+    if (player.sim.gaugeEnabled) this.hud.setGauge(player.sim.boostGauge, player.sim.storedBoosts);
     const best = this.lapTimes.length ? Math.min(...this.lapTimes) : null;
     if (this.phase === 'racing') this.hud.setTimes(this.raceTime, this.raceTime - this.lapStart, best);
     else if (this.phase === 'finished') this.hud.setTimes(this.finishTime, 0, best);
@@ -520,6 +561,7 @@ export class OnlineRace {
     this.world.scene.remove(this.player.view.root);
     for (const id of Array.from(this.bots.keys())) this.dropBot(id);
     for (const id of Array.from(this.remotes.keys())) this.dropRemote(id);
+    audio.updateEngine(0, false, false, false);
     this.hud.dispose();
     this.pauseScreen?.dispose();
     this.physics.dispose();

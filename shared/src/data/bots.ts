@@ -20,6 +20,9 @@ export interface BotParams {
   startBoostChance: number;
 }
 
+/** 스피드전에서 봇·자동 조향이 드리프트를 시작하는 코너 크기 (기본 1.1 → 완만한 코너도 드리프트) */
+export const SPEED_MODE_DRIFT_THRESHOLD = 0.55;
+
 export const BOT_PARAMS: Record<BotDifficulty, BotParams> = {
   1: { lineNoise: 2.6, driftUse: 0.15, itemSmart: 0.2, topSpeedMult: 0.86, itemDelaySec: 3.0, startBoostChance: 0.1 },
   2: { lineNoise: 2.0, driftUse: 0.35, itemSmart: 0.4, topSpeedMult: 0.9, itemDelaySec: 2.2, startBoostChance: 0.3 },
