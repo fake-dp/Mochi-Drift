@@ -50,6 +50,9 @@ const THEMES: Record<TrackTheme | 'menu', Theme> = {
   rainbow: { bpm: 132, scale: [0, 2, 4, 7, 9, 11, 12], root: 64, melody: [0, 2, 4, 7, 9, 11, 12, 9, 7, 4, 2, 0, 4, 7, 4, -1], bass: [0, 0, 9, 9, 7, 7, 5, 5], wave: 'triangle' },
   farm: { bpm: 124, scale: [0, 2, 4, 5, 7, 9], root: 62, melody: [0, 0, 2, 4, 5, 4, 2, -1, 4, 4, 5, 7, 9, 7, 5, 4], bass: [0, 0, 7, 7, 5, 5, 7, 7], wave: 'square' },
   harbor: { bpm: 108, scale: [0, 2, 3, 7, 10, 12], root: 57, melody: [0, 3, 7, 10, 7, 3, 0, -1, 2, 3, 7, 12, 10, 7, 3, -1], bass: [0, 0, 10, 10, 7, 7, 3, 3], wave: 'triangle' },
+  volcano: { bpm: 156, scale: [0, 1, 4, 5, 7, 8, 11], root: 52, melody: [0, 0, 4, 5, 4, 0, 7, 8, 7, 4, 0, 1, 0, -1, 11, 7], bass: [0, 0, 0, 0, 5, 5, 4, 4], wave: 'sawtooth' },
+  sky: { bpm: 126, scale: [0, 2, 4, 7, 9, 12, 14], root: 69, melody: [0, 4, 7, 12, 9, 7, 4, 2, 0, 4, 7, 14, 12, 9, 7, -1], bass: [0, 0, 7, 7, 9, 9, 4, 4], wave: 'sine' },
+  cave: { bpm: 100, scale: [0, 3, 5, 7, 10, 12], root: 50, melody: [0, -1, 3, 5, -1, 7, 10, -1, 12, 10, 7, -1, 5, 3, -1, 0], bass: [0, 0, 0, 0, 3, 3, 7, 7], wave: 'triangle' },
 };
 
 function midiHz(n: number): number {

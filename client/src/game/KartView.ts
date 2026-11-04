@@ -16,7 +16,7 @@ import {
   TorusGeometry,
 } from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import type { CharacterDef } from '@shared/data/characters';
+import type { CharacterDef, CharacterId } from '@shared/data/characters';
 import type { KartSim } from '@shared/sim/KartSim';
 import { getSkin, type KartSkin } from '@shared/data/skins';
 import { ITEM_RULES } from '@shared/data/items';
@@ -76,29 +76,220 @@ function bodyGeometry(kartColor: Color, accent: Color, stripe: boolean): BufferG
   return merged;
 }
 
-function mochiGeometry(color: Color): BufferGeometry {
-  const key = color.getHexString();
-  const cached = mochiGeomCache.get(key);
+/** 캐릭터별 외형 (기획서 §3 모티브): 눈 위치와 모티브 파츠. 전부 정점 색으로 한 지오메트리에 병합한다 */
+interface Look {
+  /** 몸통 비율 */
+  body: [number, number, number];
+  eyeX: number;
+  eyeY: number;
+  eyeZ: number;
+  eyeR: number;
+  /** 입 Y (기본 -0.12) */
+  mouthY: number;
+  parts: (c: Color) => BufferGeometry[];
+}
+
+const INK = new Color('#2d2330');
+const PINK = new Color('#ff9fb6');
+const WHITE = new Color('#fffdf7');
+
+function sphere(r: number, x: number, y: number, z: number, sx = 1, sy = 1, sz = 1, seg = 10): SphereGeometry {
+  const g = new SphereGeometry(r, seg, Math.max(6, seg - 2));
+  g.scale(sx, sy, sz);
+  g.translate(x, y, z);
+  return g;
+}
+
+function cone(r: number, h: number, x: number, y: number, z: number, rx = 0, rz = 0): ConeGeometry {
+  const g = new ConeGeometry(r, h, 8);
+  g.rotateX(rx);
+  g.rotateZ(rz);
+  g.translate(x, y, z);
+  return g;
+}
+
+function box(w: number, h: number, d: number, x: number, y: number, z: number, ry = 0): BoxGeometry {
+  const g = new BoxGeometry(w, h, d);
+  g.rotateY(ry);
+  g.translate(x, y, z);
+  return g;
+}
+
+const DEFAULT_LOOK: Omit<Look, 'parts'> = { body: [1.05, 0.95, 1], eyeX: 0.22, eyeY: 0.12, eyeZ: 0.55, eyeR: 0.09, mouthY: -0.12 };
+
+const LOOKS: Record<CharacterId, Look> = {
+  // 콩이: 찹쌀떡 — 조금 납작하고 머리에 벚꽃 한 송이, 떡가루 점
+  kong: {
+    ...DEFAULT_LOOK,
+    body: [1.1, 0.9, 1.05],
+    parts: () => {
+      const petals: BufferGeometry[] = [];
+      for (let i = 0; i < 5; i++) {
+        const a = (i / 5) * Math.PI * 2;
+        petals.push(colored(sphere(0.09, 0.3 + Math.cos(a) * 0.12, 0.62, -0.05 + Math.sin(a) * 0.12, 1, 0.5, 1, 8), PINK));
+      }
+      petals.push(colored(sphere(0.05, 0.3, 0.66, -0.05, 1, 1, 1, 8), new Color('#ffd166')));
+      return petals;
+    },
+  },
+  // 보리: 햄스터 — 둥근 귀, 볼주머니, 작은 꼬리
+  bori: {
+    ...DEFAULT_LOOK,
+    body: [1.12, 0.92, 1],
+    parts: (c) => [
+      colored(sphere(0.2, -0.42, 0.5, -0.05), c),
+      colored(sphere(0.2, 0.42, 0.5, -0.05), c),
+      colored(sphere(0.11, -0.42, 0.5, 0.03, 1, 1, 0.5, 8), PINK),
+      colored(sphere(0.11, 0.42, 0.5, 0.03, 1, 1, 0.5, 8), PINK),
+      colored(sphere(0.24, -0.5, -0.14, 0.32, 1, 0.85, 0.8), c.clone().lerp(WHITE, 0.35)),
+      colored(sphere(0.24, 0.5, -0.14, 0.32, 1, 0.85, 0.8), c.clone().lerp(WHITE, 0.35)),
+      colored(sphere(0.1, 0, -0.3, -0.62, 1, 1, 1, 8), c),
+    ],
+  },
+  // 몽실: 구름 양 — 머리 위·뒤를 둘러싼 뭉게 털, 작은 귀
+  mongsil: {
+    ...DEFAULT_LOOK,
+    eyeZ: 0.56,
+    parts: (c) => {
+      const wool = c.clone().lerp(WHITE, 0.5);
+      const out: BufferGeometry[] = [];
+      const spots: Array<[number, number, number, number]> = [
+        [0, 0.6, -0.1, 0.3],
+        [-0.3, 0.52, -0.2, 0.26],
+        [0.3, 0.52, -0.2, 0.26],
+        [-0.5, 0.3, -0.3, 0.24],
+        [0.5, 0.3, -0.3, 0.24],
+        [-0.15, 0.62, 0.22, 0.22],
+        [0.15, 0.62, 0.22, 0.22],
+        [0, 0.35, -0.55, 0.3],
+        [-0.42, 0.05, -0.5, 0.24],
+        [0.42, 0.05, -0.5, 0.24],
+      ];
+      for (const [x, y, z, r] of spots) out.push(colored(sphere(r, x, y, z), wool));
+      out.push(colored(sphere(0.1, -0.55, 0.2, 0.1, 1.4, 0.7, 0.6, 8), c.clone().lerp(INK, 0.35)));
+      out.push(colored(sphere(0.1, 0.55, 0.2, 0.1, 1.4, 0.7, 0.6, 8), c.clone().lerp(INK, 0.35)));
+      return out;
+    },
+  },
+  // 토도: 도토리 다람쥐 — 도토리 모자, 뾰족 귀, 큰 꼬리
+  todo: {
+    ...DEFAULT_LOOK,
+    parts: (c) => {
+      const brown = new Color('#7a4e2d');
+      const cap = new CylinderGeometry(0.5, 0.56, 0.22, 12);
+      cap.translate(0, 0.56, -0.05);
+      const stem = new CylinderGeometry(0.05, 0.07, 0.22, 6);
+      stem.translate(0.1, 0.76, -0.05);
+      const tail = sphere(0.36, 0, -0.05, -0.8, 0.75, 1.1, 1);
+      return [
+        colored(cap, brown),
+        colored(stem, brown),
+        colored(cone(0.12, 0.28, -0.36, 0.6, 0.05, 0, 0.3), c),
+        colored(cone(0.12, 0.28, 0.36, 0.6, 0.05, 0, -0.3), c),
+        colored(tail, c.clone().lerp(WHITE, 0.15)),
+        colored(sphere(0.2, 0, 0.32, -0.75, 0.6, 1, 0.8), c.clone().lerp(WHITE, 0.4)),
+      ];
+    },
+  },
+  // 뽀짝: 아기 펭귄 — 하얀 배, 주황 부리, 날개
+  bbojjak: {
+    ...DEFAULT_LOOK,
+    body: [1.0, 1.05, 1],
+    eyeX: 0.2,
+    eyeY: 0.18,
+    eyeZ: 0.56,
+    mouthY: -0.3,
+    parts: (c) => {
+      const orange = new Color('#ffa94d');
+      return [
+        colored(sphere(0.42, 0, -0.12, 0.3, 1, 1, 0.65), WHITE),
+        colored(cone(0.11, 0.3, 0, 0.0, 0.7, Math.PI / 2, 0), orange),
+        colored(sphere(0.18, -0.62, -0.1, 0, 0.5, 1.2, 0.8), c.clone().lerp(INK, 0.2)),
+        colored(sphere(0.18, 0.62, -0.1, 0, 0.5, 1.2, 0.8), c.clone().lerp(INK, 0.2)),
+        colored(sphere(0.13, -0.22, -0.6, 0.3, 1.2, 0.5, 1.4, 8), orange),
+        colored(sphere(0.13, 0.22, -0.6, 0.3, 1.2, 0.5, 1.4, 8), orange),
+      ];
+    },
+  },
+  // 누룽: 누룽지 고양이 — 고양이 귀, 줄무늬, 수염, 말린 꼬리
+  nurung: {
+    ...DEFAULT_LOOK,
+    eyeY: 0.1,
+    parts: (c) => {
+      const dark = c.clone().lerp(INK, 0.45);
+      const tail = new TorusGeometry(0.3, 0.08, 6, 12, Math.PI * 1.4);
+      tail.rotateY(Math.PI / 2);
+      tail.translate(0.1, 0.05, -0.75);
+      return [
+        colored(cone(0.15, 0.3, -0.34, 0.6, 0, 0, 0.25), c),
+        colored(cone(0.15, 0.3, 0.34, 0.6, 0, 0, -0.25), c),
+        colored(cone(0.07, 0.16, -0.34, 0.58, 0.03, 0, 0.25), PINK),
+        colored(cone(0.07, 0.16, 0.34, 0.58, 0.03, 0, -0.25), PINK),
+        colored(box(0.32, 0.05, 0.1, 0, 0.42, 0.36), dark),
+        colored(box(0.22, 0.05, 0.1, -0.2, 0.47, 0.2), dark),
+        colored(box(0.22, 0.05, 0.1, 0.2, 0.47, 0.2), dark),
+        colored(box(0.3, 0.02, 0.02, -0.48, -0.08, 0.42, 0.25), INK),
+        colored(box(0.3, 0.02, 0.02, 0.48, -0.08, 0.42, -0.25), INK),
+        colored(tail, c),
+      ];
+    },
+  },
+  // 꼬물: 애벌레 — 뒤로 이어지는 몸마디, 더듬이
+  kkomul: {
+    ...DEFAULT_LOOK,
+    body: [1.0, 0.95, 1.05],
+    parts: (c) => {
+      const seg = c.clone().lerp(new Color('#4caf6a'), 0.3);
+      return [
+        colored(sphere(0.5, 0, -0.12, -0.72), seg),
+        colored(sphere(0.42, 0, -0.2, -1.3), c),
+        colored(sphere(0.34, 0, -0.26, -1.8), seg),
+        colored(new CylinderGeometry(0.03, 0.03, 0.4, 5).translate(-0.2, 0.75, 0.1), INK),
+        colored(new CylinderGeometry(0.03, 0.03, 0.4, 5).translate(0.2, 0.75, 0.1), INK),
+        colored(sphere(0.08, -0.2, 0.95, 0.1, 1, 1, 1, 8), PINK),
+        colored(sphere(0.08, 0.2, 0.95, 0.1, 1, 1, 1, 8), PINK),
+      ];
+    },
+  },
+  // 방울: 물방울 개구리 — 머리 위 튀어나온 눈, 머리의 물방울
+  bangul: {
+    ...DEFAULT_LOOK,
+    eyeX: 0.3,
+    eyeY: 0.52,
+    eyeZ: 0.32,
+    eyeR: 0.12,
+    mouthY: -0.1,
+    parts: (c) => {
+      const drop = sphere(0.14, 0, 0.72, -0.18, 1, 1.4, 1, 8);
+      return [
+        colored(sphere(0.22, -0.3, 0.5, 0.26), c),
+        colored(sphere(0.22, 0.3, 0.5, 0.26), c),
+        colored(sphere(0.17, -0.3, 0.52, 0.34, 1, 1, 0.7), WHITE),
+        colored(sphere(0.17, 0.3, 0.52, 0.34, 1, 1, 0.7), WHITE),
+        colored(drop, new Color('#7fd4ff')),
+      ];
+    },
+  },
+};
+
+export function lookOf(id: CharacterId): Look {
+  return LOOKS[id];
+}
+
+function mochiGeometry(character: CharacterDef): BufferGeometry {
+  const cached = mochiGeomCache.get(character.id);
   if (cached) return cached;
+  const color = new Color(character.color);
+  const look = LOOKS[character.id];
   const parts: BufferGeometry[] = [];
   const body = new SphereGeometry(0.62, 18, 14);
-  body.scale(1.05, 0.95, 1);
+  body.scale(look.body[0], look.body[1], look.body[2]);
   parts.push(colored(body, color));
-  const eyeColor = new Color('#2d2330');
-  for (const sx of [-0.22, 0.22]) {
-    const eye = new SphereGeometry(0.09, 8, 6);
-    eye.translate(sx, 0.12, 0.55);
-    parts.push(colored(eye, eyeColor));
-  }
-  const blushColor = new Color('#ff9fb6');
-  for (const sx of [-0.38, 0.38]) {
-    const blush = new SphereGeometry(0.1, 8, 6);
-    blush.scale(1.2, 0.7, 0.4);
-    blush.translate(sx, -0.05, 0.48);
-    parts.push(colored(blush, blushColor));
-  }
+  for (const sx of [-look.eyeX, look.eyeX]) parts.push(colored(sphere(look.eyeR, sx, look.eyeY, look.eyeZ, 1, 1, 1, 8), INK));
+  for (const sx of [-0.38, 0.38]) parts.push(colored(sphere(0.1, sx, look.mouthY + 0.07, 0.48, 1.2, 0.7, 0.4, 8), PINK));
+  parts.push(...look.parts(color));
   const merged = mergeGeometries(parts, false);
-  mochiGeomCache.set(key, merged);
+  mochiGeomCache.set(character.id, merged);
   return merged;
 }
 
@@ -125,6 +316,7 @@ export class KartView {
   expression: Expression = 'idle';
   private expressionTimer = 0;
   private bounce = 0;
+  private readonly mouthBaseY: number;
   private readonly wheelDummy = new Object3D();
   private readonly wheelMatrix = new Matrix4();
   private wheelSpin = 0;
@@ -157,16 +349,17 @@ export class KartView {
     const bodyMesh = new Mesh(bodyGeometry(kartColor, accent, skin.stripe), sharedBodyMat);
     bodyMesh.castShadow = shadows;
 
-    this.mochi = new Mesh(mochiGeometry(tone), sharedBodyMat);
+    const look = LOOKS[character.id];
+    this.mochi = new Mesh(mochiGeometry(character), sharedBodyMat);
     this.mochi.position.set(0, 1.35, -0.25);
     this.mochi.castShadow = shadows;
 
     // 눈물 (울음 상태에서만 보임)
     const tearGeom = mergeGeometries(
-      [-0.22, 0.22].map((sx) => {
+      [-look.eyeX, look.eyeX].map((sx) => {
         const t = new SphereGeometry(0.07, 6, 5);
         t.scale(0.7, 1.6, 0.7);
-        t.translate(sx, -0.08, 0.58);
+        t.translate(sx, look.eyeY - 0.2, look.eyeZ + 0.03);
         return t;
       }),
       false,
@@ -217,12 +410,13 @@ export class KartView {
     this.zz.visible = false;
     // 입·눈꺼풀 (표정용). 눈은 병합 지오메트리라 눈꺼풀을 덮어 감은 눈을 표현
     this.mouth = new Mesh(new BoxGeometry(0.16, 0.05, 0.05), new MeshToonMaterial({ color: '#2d2330' }));
-    this.mouth.position.set(0, -0.12, 0.62);
+    this.mouth.position.set(0, look.mouthY, 0.62);
+    this.mouthBaseY = look.mouthY;
     this.mochi.add(this.mouth);
     const lidGeom = mergeGeometries(
-      [-0.22, 0.22].map((sx) => {
-        const g = new BoxGeometry(0.22, 0.05, 0.08);
-        g.translate(sx, 0.12, 0.6);
+      [-look.eyeX, look.eyeX].map((sx) => {
+        const g = new BoxGeometry(look.eyeR * 2.4, 0.05, 0.08);
+        g.translate(sx, look.eyeY, look.eyeZ + 0.05);
         return g;
       }),
       false,
@@ -402,17 +596,17 @@ export class KartView {
       case 'first':
         m.scale.set(2.4, 1.4, 1); // 활짝
         m.rotation.z = 0;
-        m.position.y = -0.1;
+        m.position.y = this.mouthBaseY + 0.02;
         break;
       case 'last':
         m.scale.set(1.4, 0.8, 1); // 시무룩
         m.rotation.z = Math.PI;
-        m.position.y = -0.16;
+        m.position.y = this.mouthBaseY - 0.04;
         break;
       default:
         m.scale.set(1, 1, 1);
         m.rotation.z = 0;
-        m.position.y = -0.12;
+        m.position.y = this.mouthBaseY;
         break;
     }
     this.bounce = Math.max(0, this.bounce - dt * 2.2);

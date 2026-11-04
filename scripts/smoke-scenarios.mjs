@@ -27,9 +27,62 @@ export async function runScenario(name, page, helpers) {
       return m8Scenario(page, helpers);
     case 'm9':
       return m9Scenario(page, helpers);
+    case 'stages3':
+      return stages3Scenario(page, helpers);
     default:
       throw new Error(`알 수 없는 시나리오: ${name}`);
   }
+}
+
+// ------------------------------------------------------------------ M10
+
+/** 월드 2 (스테이지 13~22) 를 자동 조향으로 1랩 완주. 낙하·대포·점프·드로우콜을 기록한다 */
+async function stages3Scenario(page, { sleep, outDir }) {
+  const base = page.url().split('?')[0];
+  const from = Number(process.env.SMOKE_FROM ?? 13);
+  const to = Number(process.env.SMOKE_TO ?? 22);
+  const results = [];
+  for (let id = from; id <= to; id++) {
+    await page.goto(`${base}?debug&autopilot&bots=3&laps=1&seed=10&stage=${id}`);
+    await page.waitForFunction(() => window.__mochi?.race && window.__mochi.race.phase === 'racing', null, { timeout: 30000, polling: 100 });
+    await sleep(2000);
+    const start = await page.evaluate(() => ({ draw: window.__mochi.drawCalls, track: window.__mochi.race.options.track.id, hazards: window.__mochi.race.hazards.debugCounts, L: window.__mochi.track.path.totalLength }));
+    await page.screenshot({ path: `${outDir}/smoke-stage${id}-race.png` });
+    let maxDraw = start.draw;
+    let shots = 0;
+    const t0 = Date.now();
+    let done = false;
+    let lastProg = -1;
+    while (Date.now() - t0 < 360000) {
+      await sleep(400);
+      const s = await page.evaluate(() => ({ screen: window.__mochi.screen, draw: window.__mochi.drawCalls, prog: window.__mochi.player?.progress ?? 0, flight: Boolean(window.__mochi.player?.flight), y: window.__mochi.player?.sim.y ?? 0 }));
+      maxDraw = Math.max(maxDraw, s.draw);
+      if ((s.flight || (shots === 0 && s.prog > start.L * 0.45)) && shots < 2) {
+        shots++;
+        await page.screenshot({ path: `${outDir}/smoke-stage${id}-mid${shots}.png` });
+      }
+      lastProg = s.prog;
+      if (s.screen === 'result') {
+        done = true;
+        break;
+      }
+    }
+    if (!done) throw new Error(`스테이지 ${id} 를 제한 시간 안에 완주하지 못함 (progress ${lastProg.toFixed(0)}/${start.L.toFixed(0)})`);
+    await sleep(300);
+    const r = await page.evaluate(() => {
+      const lr = window.__mochi.lastResult;
+      return { stageId: lr.stageId, rank: lr.summary.rank, stars: lr.stars, time: lr.summary.totalTime, stats: lr.summary.stats, laps: lr.summary.lapTimes.length };
+    });
+    await page.screenshot({ path: `${outDir}/smoke-stage${id}-result.png` });
+    const row = { stage: id, track: start.track, hazards: start.hazards, rank: r.rank, stars: r.stars, time: r.time.toFixed(1), falls: r.stats.falls, jumps: r.stats.jumps, cannons: r.stats.cannons, pads: r.stats.boostPads, bumpers: r.stats.bumperHits, hazardHits: r.stats.hazardHits, maxDraw, seconds: ((Date.now() - t0) / 1000).toFixed(0) };
+    console.log(`[smoke] stage ${id}`, row);
+    results.push(row);
+    if (r.stageId !== id) throw new Error(`결과 스테이지가 ${id} 가 아님`);
+    if (r.laps !== 1) throw new Error(`스테이지 ${id} 랩 수 ${r.laps} (체크포인트 오판?)`);
+    if (maxDraw > 150) throw new Error(`스테이지 ${id} 드로우콜 ${maxDraw} > 150`);
+    if (r.stats.falls > 3) throw new Error(`스테이지 ${id} 낙하 ${r.stats.falls}회 — 점프·틈 간격 조정 필요`);
+  }
+  console.log('[smoke] stages3 요약', results.map((r) => `${r.stage}:${r.rank}위/${r.time}s/낙하${r.falls}/대포${r.cannons}/점프${r.jumps}`).join('  '));
 }
 
 // ------------------------------------------------------------------ M9
@@ -321,6 +374,8 @@ export function scenarioQuery(name) {
       return '&autopilot&bots=3&laps=1&seed=8&stage=9&skin=checker';
     case 'm9':
       return '&autopilot&bots=3&laps=1&seed=9&stage=1&difficulty=5';
+    case 'stages3':
+      return '&autopilot&bots=3&laps=1&seed=10&stage=13';
     default:
       return '';
   }

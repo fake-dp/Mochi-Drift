@@ -109,14 +109,17 @@ export class TrackPath {
    * 가장 가까운 샘플 인덱스.
    * hint 가 있으면 그 주변(window)만 보고, 없으면 전체 탐색.
    */
-  nearestIndex(x: number, z: number, hint?: number, window = 40): number {
+  nearestIndex(x: number, z: number, hint?: number, window = 40, y?: number): number {
     const n = this.samples.length;
     let best = -1;
     let bestD = Infinity;
+    // y 를 주면 높이 차도 거리에 넣는다 (나선·교차 다리처럼 도로가 겹치는 곳에서 층을 구분)
+    const useY = y !== undefined;
     if (hint === undefined) {
       for (let i = 0; i < n; i++) {
         const s = samples_(this, i);
-        const d = (s.x - x) ** 2 + (s.z - z) ** 2;
+        const dy = useY ? s.y - y : 0;
+        const d = (s.x - x) ** 2 + (s.z - z) ** 2 + dy * dy;
         if (d < bestD) {
           bestD = d;
           best = i;
@@ -127,7 +130,8 @@ export class TrackPath {
     for (let k = -window; k <= window; k++) {
       const i = this.wrapIndex(hint + k);
       const s = samples_(this, i);
-      const d = (s.x - x) ** 2 + (s.z - z) ** 2;
+      const dy = useY ? s.y - y : 0;
+      const d = (s.x - x) ** 2 + (s.z - z) ** 2 + dy * dy;
       if (d < bestD) {
         bestD = d;
         best = i;

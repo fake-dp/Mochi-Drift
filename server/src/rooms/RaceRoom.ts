@@ -308,7 +308,7 @@ export class RaceRoom extends Room<{ state: RaceState; metadata: { code: string;
       this.karts.set(p.id, {
         state: p,
         tracker,
-        pathIndex: this.path.nearestIndex(p.x, p.z),
+        pathIndex: this.path.nearestIndex(p.x, p.z, undefined, 40, p.y),
         progress: 0,
         cry: 0,
         stun: 0,
@@ -449,7 +449,7 @@ export class RaceRoom extends Room<{ state: RaceState; metadata: { code: string;
     // 랩·체크포인트
     for (const k of this.karts.values()) {
       const p = k.state;
-      k.pathIndex = this.path.nearestIndex(p.x, p.z, k.pathIndex);
+      k.pathIndex = this.path.nearestIndex(p.x, p.z, k.pathIndex, 40, p.y);
       k.progress = this.path.progressAt(p.x, p.z, k.pathIndex);
       if (k.tracker.finished) continue;
       const lateral = this.path.lateralOffset(p.x, p.z, k.pathIndex);

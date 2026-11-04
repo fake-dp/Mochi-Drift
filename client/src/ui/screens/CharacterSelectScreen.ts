@@ -1,6 +1,7 @@
 import { CHARACTERS, type CharacterId } from '@shared/data/characters';
 import type { KartSkin, SkinId } from '@shared/data/skins';
-import { Screen, faceHtml } from './Screen';
+import { Screen } from './Screen';
+import { portraitHtml } from '../characterPortraits';
 
 export interface SkinChoice {
   skin: KartSkin;
@@ -37,7 +38,7 @@ export class CharacterSelectScreen extends Screen {
       ).join('');
       return `
         <button class="char-card ${locked ? 'locked' : ''}" type="button" data-id="${c.id}" ${locked ? 'disabled' : ''}>
-          ${faceHtml(c.color)}
+          ${portraitHtml(c.id, 72)}
           <b class="char-name">${c.name}</b>
           <span class="char-motif">${c.motif}</span>
           <div class="char-stats">${bars}</div>

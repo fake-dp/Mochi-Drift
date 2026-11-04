@@ -88,6 +88,12 @@ function onBridge(data: TrackData, path: TrackPath, sampleIndex: number): boolea
   return (data.bridges ?? []).some((b) => f >= b.from && f <= b.to);
 }
 
+/** 도로가 끊긴 구간인지 */
+export function inRoadGap(data: TrackData, path: TrackPath, sampleIndex: number): boolean {
+  const f = path.samples[sampleIndex]!.dist / path.totalLength;
+  return (data.roadGaps ?? []).some((g) => f >= g.from && f <= g.to);
+}
+
 const CURB_WIDTH = 0.9;
 const WALL_OFFSET = 1.0; // 도로 가장자리에서 벽 중심까지
 const WALL_THICKNESS = 0.6;
@@ -109,6 +115,7 @@ export function buildTrack(data: TrackData, path: TrackPath, opts: { shadows: bo
   for (let i = 0; i < path.count; i += stride) idx.push(i);
   const n = idx.length;
   const bank = new Banking(path, data.banking ?? 0);
+  const gapSeg = (i: number): boolean => inRoadGap(data, path, idx[i]!);
 
   // --- 바닥(잔디) ---
   const ground = new Mesh(new PlaneGeometry(700, 700), new MeshToonMaterial({ color: data.colors.ground }));
@@ -118,14 +125,14 @@ export function buildTrack(data: TrackData, path: TrackPath, opts: { shadows: bo
   group.add(ground);
 
   // --- 도로 리본 ---
-  const road = buildRibbon(path, idx, -halfW, halfW, ROAD_LIFT, null, bank);
+  const road = buildRibbon(path, idx, -halfW, halfW, ROAD_LIFT, null, bank, gapSeg);
   const roadMesh = new Mesh(road.geometry, new MeshToonMaterial({ color: data.colors.road }));
   roadMesh.receiveShadow = opts.shadows;
   group.add(roadMesh);
 
   // --- 갓길(경사면): 도로가 바닥보다 높은 곳은 흙 비탈로 내려온다 ---
   const elevated = path.samples.some((s) => Math.abs(s.y - data.groundY) > 0.3);
-  const bridgeAt = (i: number): boolean => onBridge(data, path, idx[i]!);
+  const bridgeAt = (i: number): boolean => onBridge(data, path, idx[i]!) || gapSeg(i);
   if (elevated) {
     const slopeColor = new Color(data.colors.ground).lerp(new Color(data.colors.road), 0.35);
     const shL = buildSlope(path, idx, halfW + WALL_OFFSET + 0.3, halfW + 9, data.groundY, slopeColor, bank, bridgeAt);
@@ -160,15 +167,15 @@ export function buildTrack(data: TrackData, path: TrackPath, opts: { shadows: bo
     pillars.castShadow = opts.shadows;
     group.add(pillars);
     // 다리 아래 바닥판 (옆에서 봤을 때 두께)
-    const deck = buildRibbon(path, idx, -halfW - 0.4, halfW + 0.4, -0.6, null, bank);
+    const deck = buildRibbon(path, idx, -halfW - 0.4, halfW + 0.4, -0.6, null, bank, gapSeg);
     const deckMesh = new Mesh(deck.geometry, new MeshToonMaterial({ color: new Color(data.colors.wall).lerp(new Color('#3b2f3f'), 0.25), side: 2 }));
     group.add(deckMesh);
   }
 
   // --- 연석 (양쪽, 번갈아 색) ---
   const curbColors = [new Color(data.colors.curbA), new Color(data.colors.curbB)];
-  const curbL = buildRibbon(path, idx, halfW - CURB_WIDTH, halfW + 0.15, ROAD_LIFT + 0.03, curbColors, bank);
-  const curbR = buildRibbon(path, idx, -halfW - 0.15, -halfW + CURB_WIDTH, ROAD_LIFT + 0.03, curbColors, bank);
+  const curbL = buildRibbon(path, idx, halfW - CURB_WIDTH, halfW + 0.15, ROAD_LIFT + 0.03, curbColors, bank, gapSeg);
+  const curbR = buildRibbon(path, idx, -halfW - 0.15, -halfW + CURB_WIDTH, ROAD_LIFT + 0.03, curbColors, bank, gapSeg);
   const curbGeom = mergeGeometries([curbL.geometry, curbR.geometry]);
   const curbMesh = new Mesh(curbGeom, new MeshToonMaterial({ vertexColors: true }));
   curbMesh.receiveShadow = opts.shadows;
@@ -188,7 +195,7 @@ export function buildTrack(data: TrackData, path: TrackPath, opts: { shadows: bo
     const scale = new Vector3();
     const up = new Vector3(0, 1, 0);
     let k = 0;
-    const gapAt = (i: number, side: number): boolean => wallGapAt(data, path, path.samples[idx[i]!]!.dist, side);
+    const gapAt = (i: number, side: number): boolean => wallGapAt(data, path, path.samples[idx[i]!]!.dist, side) || gapSeg(i);
     for (const side of [1, -1]) {
       const off = side * (halfW + WALL_OFFSET);
       for (let i = 0; i < n; i++) {
@@ -298,6 +305,74 @@ export function buildTrack(data: TrackData, path: TrackPath, opts: { shadows: bo
     group.add(posts);
   }
 
+  // --- 터널: 양쪽 벽 + 천장 (Instanced 세그먼트) + 등 ---
+  const tunnels = data.tunnels ?? [];
+  if (tunnels.length) {
+    const segLen = 3;
+    const wallH = 5.5;
+    const sideL = new BoxGeometry(0.8, wallH, segLen);
+    sideL.translate(halfW + 1.6, wallH / 2, 0);
+    const sideR = new BoxGeometry(0.8, wallH, segLen);
+    sideR.translate(-(halfW + 1.6), wallH / 2, 0);
+    const top = new BoxGeometry(halfW * 2 + 4.0, 0.8, segLen);
+    top.translate(0, wallH + 0.4, 0);
+    const seg = mergeGeometries([sideL, sideR, top]);
+    const spots: Array<{ d: number }> = [];
+    for (const t of tunnels) {
+      const len = (t.to - t.from) * path.totalLength;
+      const count = Math.max(1, Math.round(len / segLen));
+      for (let i = 0; i < count; i++) spots.push({ d: t.from * path.totalLength + (i + 0.5) * segLen });
+    }
+    const mesh = new InstancedMesh(seg, new MeshToonMaterial({ color: new Color(data.colors.wall).lerp(new Color('#3b2f3f'), 0.35) }), spots.length);
+    const lampGeom = new BoxGeometry(1.2, 0.25, 0.6);
+    lampGeom.translate(0, wallH - 0.2, 0);
+    const lamps = new InstancedMesh(lampGeom, new MeshToonMaterial({ color: '#fff3a0', emissive: new Color('#ffe066'), emissiveIntensity: 0.9 }), Math.max(1, Math.ceil(spots.length / 3)));
+    const d = new Object3D();
+    const pose = { x: 0, y: 0, z: 0, heading: 0 };
+    let li = 0;
+    spots.forEach((sp, i) => {
+      path.poseAt(sp.d, pose);
+      d.position.set(pose.x, pose.y, pose.z);
+      d.rotation.set(0, pose.heading, 0);
+      d.updateMatrix();
+      mesh.setMatrixAt(i, d.matrix);
+      if (i % 3 === 1 && li < lamps.count) lamps.setMatrixAt(li++, d.matrix);
+    });
+    lamps.count = li;
+    mesh.castShadow = opts.shadows;
+    group.add(mesh, lamps);
+  }
+
+  // --- 대포: 포신 + 착지 표시 ---
+  const cannons = data.cannons ?? [];
+  if (cannons.length) {
+    const barrel = new CylinderGeometry(1.4, 1.9, 6, 12);
+    barrel.rotateX(-Math.PI / 2 + 0.6); // 앞(+Z)으로, 위로 들린 포신
+    barrel.translate(0, 2.2, 1.5);
+    const base = new SphereGeometry(2.0, 12, 8);
+    base.scale(1, 0.6, 1);
+    const cannonGeom = mergeGeometries([barrel, base]);
+    const cMesh = new InstancedMesh(cannonGeom, new MeshToonMaterial({ color: '#6b4e7a' }), cannons.length);
+    const padGeom = new CylinderGeometry(halfW * 0.8, halfW * 0.8, 0.15, 20);
+    const pMesh = new InstancedMesh(padGeom, new MeshToonMaterial({ color: '#ffd166', emissive: new Color('#ffb020'), emissiveIntensity: 0.5 }), cannons.length);
+    const d = new Object3D();
+    const pose = { x: 0, y: 0, z: 0, heading: 0 };
+    cannons.forEach((c, i) => {
+      path.poseAt(c.at * path.totalLength + 1, pose);
+      d.position.set(pose.x, pose.y, pose.z);
+      d.rotation.set(0, pose.heading, 0);
+      d.updateMatrix();
+      cMesh.setMatrixAt(i, d.matrix);
+      path.poseAt(c.to * path.totalLength, pose);
+      d.position.set(pose.x, pose.y + 0.1, pose.z);
+      d.rotation.set(0, 0, 0);
+      d.updateMatrix();
+      pMesh.setMatrixAt(i, d.matrix);
+    });
+    cMesh.castShadow = opts.shadows;
+    group.add(cMesh, pMesh);
+  }
+
   // --- 소품: 나무·꽃 (Instanced) ---
   addProps(group, data, path, halfW, opts);
 
@@ -314,7 +389,7 @@ interface Ribbon {
 }
 
 /** 중심선 기준 [offA, offB] (왼쪽 +) 범위의 띠 지오메트리 */
-function buildRibbon(path: TrackPath, idx: number[], offA: number, offB: number, lift: number, altColors: Color[] | null, bank: Banking): Ribbon {
+function buildRibbon(path: TrackPath, idx: number[], offA: number, offB: number, lift: number, altColors: Color[] | null, bank: Banking, skip?: (i: number) => boolean): Ribbon {
   const n = idx.length;
   const positions = new Float32Array(n * 2 * 3);
   const normals = new Float32Array(n * 2 * 3);
@@ -347,6 +422,11 @@ function buildRibbon(path: TrackPath, idx: number[], offA: number, offB: number,
     const a = i * 2;
     const b = ((i + 1) % n) * 2;
     const o = i * 6;
+    if (skip?.(i)) {
+      // 끊긴 도로: 퇴화 삼각형 (보이지도, 밟히지도 않음)
+      indices[o] = indices[o + 1] = indices[o + 2] = indices[o + 3] = indices[o + 4] = indices[o + 5] = a;
+      continue;
+    }
     // 위에서 봤을 때 반시계(CCW) 가 위쪽을 향하도록
     indices[o] = a;
     indices[o + 1] = b;
@@ -590,7 +670,8 @@ function addStaticHazards(group: Group, data: TrackData, path: TrackPath, idx: n
   const puddles = data.puddles ?? [];
   if (puddles.length) {
     const geom = new CylinderGeometry(1, 1, 0.08, 18);
-    const mesh = new InstancedMesh(geom, new MeshToonMaterial({ color: '#6b3f2a' }), puddles.length);
+    const puddleColor = data.colors.puddle ?? '#6b3f2a';
+    const mesh = new InstancedMesh(geom, new MeshToonMaterial({ color: puddleColor, ...(data.colors.puddle ? { emissive: new Color(puddleColor), emissiveIntensity: 0.5 } : {}) }), puddles.length);
     const d = new Object3D();
     const pose = { x: 0, y: 0, z: 0, heading: 0 };
     puddles.forEach((pd, i) => {

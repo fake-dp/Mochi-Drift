@@ -58,6 +58,9 @@ const AMBIENT: Partial<Record<TrackTheme, AmbientSpec>> = {
   storm: { color: '#cfe3ff', size: 0.25, fall: 14, wind: 6, count: 260 },
   rainbow: { color: '#fff6ea', size: 0.4, fall: 0.4, wind: 0.3, count: 160 },
   harbor: { color: '#d6f4ff', size: 0.3, fall: -0.8, wind: 0.8, count: 90 },
+  volcano: { color: '#ffa94d', size: 0.3, fall: -2.0, wind: 1.5, count: 160 },
+  sky: { color: '#ffffff', size: 0.5, fall: 0.3, wind: 2.5, count: 120 },
+  cave: { color: '#9fe8ff', size: 0.35, fall: 0.5, wind: 0.2, count: 140 },
 };
 
 /**
@@ -302,9 +305,113 @@ export class Decor {
         this.boats(7);
         this.crates(14);
         break;
+      case 'volcano':
+        this.volcanoes(2);
+        this.rocks(22);
+        this.lavaPools(8);
+        break;
+      case 'sky':
+        this.islands(14);
+        this.clouds(20);
+        this.balloonsFar(10);
+        break;
+      case 'cave':
+        this.crystals(26);
+        this.stalagmites(18);
+        this.glowShrooms(16);
+        break;
       default:
         break;
     }
+  }
+
+  private volcanoes(n: number): void {
+    const items = this.place(n, 30, 80).map((p) => ({ ...p, scale: 2.5 + p.r * 1.5 }));
+    const cone = new ConeGeometry(9, 14, 10);
+    cone.translate(0, 7, 0);
+    const crater = new CylinderGeometry(2.6, 2.6, 1.2, 10);
+    crater.translate(0, 13.6, 0);
+    this.instanced(cone, '#6b4a4a', items);
+    this.instanced(crater, '#ff7a1a', items, { emissive: '#ff4d1a' });
+    const puffs: Placed[] = [];
+    for (const c of items) for (let k = 0; k < 4; k++) puffs.push({ ...c, y: c.y + 14 * c.scale + k * 2, r: this.rand(), scale: c.scale * (0.8 + k * 0.3) });
+    const puff = new SphereGeometry(1.0, 8, 6);
+    const mesh = this.instanced(puff, '#5a4a52', puffs, { opacity: 0.75 });
+    this.animate(mesh, 'rise', puffs, 0.9, 9);
+  }
+
+  private rocks(n: number): void {
+    const items = this.place(n, 2.5, 30).map((p) => ({ ...p, scale: 0.8 + p.r * 1.6 }));
+    const rock = new OctahedronGeometry(1, 1);
+    rock.scale(1.2, 0.8, 1);
+    rock.translate(0, 0.6, 0);
+    this.instanced(rock, '#5f4b4b', items);
+  }
+
+  private lavaPools(n: number): void {
+    const items = this.place(n, 3, 26).map((p) => ({ ...p, y: this.data.groundY + 0.05, scale: 1.5 + p.r * 2 }));
+    const pool = new CylinderGeometry(1, 1.1, 0.1, 14);
+    this.instanced(pool, '#ff7a1a', items, { emissive: '#ff3d00' });
+  }
+
+  private islands(n: number): void {
+    const items = this.place(n, 6, 70).map((p) => ({ ...p, y: this.data.groundY + 10 + p.r * 24, scale: 2 + p.r * 3 }));
+    const top = new CylinderGeometry(1.0, 0.8, 0.5, 10);
+    top.translate(0, -0.25, 0);
+    const rockPart = new ConeGeometry(0.85, 2.2, 8);
+    rockPart.rotateX(Math.PI);
+    rockPart.translate(0, -1.6, 0);
+    this.instanced(top, '#9fd39a', items);
+    this.instanced(rockPart, '#8a7a6a', items);
+    const trees: Placed[] = items.filter((p) => p.r > 0.4).map((p) => ({ ...p, y: p.y + 0.1 }));
+    const tree = mergeGeometries([new CylinderGeometry(0.12, 0.14, 0.9, 5).translate(0, 0.45, 0), new SphereGeometry(0.7, 8, 6).translate(0, 1.3, 0)], false);
+    const mesh = this.instanced(tree, '#79c46f', trees);
+    this.animate(mesh, 'bob', trees, 0.6, 0.2);
+  }
+
+  private balloonsFar(n: number): void {
+    const items = this.place(n, 10, 80).map((p) => ({ ...p, y: this.data.groundY + 20 + p.r * 20, scale: 2.5 + p.r * 2 }));
+    const env = new SphereGeometry(1, 12, 10);
+    env.scale(1, 1.15, 1);
+    const basket = new BoxGeometry(0.6, 0.4, 0.6);
+    basket.translate(0, -1.8, 0);
+    const mesh = this.instanced(mergeGeometries([env, basket], false), '#ffffff', items, { colors: ['#ff8aa6', '#ffd166', '#a9dcf5', '#c9a7ff'] });
+    this.animate(mesh, 'drift', items, 0.3, 4);
+  }
+
+  private crystals(n: number): void {
+    const items = this.place(n, 2, 30).map((p) => ({ ...p, scale: 1 + p.r * 2.4 }));
+    const cluster = mergeGeometries(
+      [
+        [0, 0, 0, 1.0, 3.0],
+        [0.6, 0, 0.2, 0.6, 1.8],
+        [-0.5, 0, -0.3, 0.5, 1.4],
+      ].map(([x, , z, r, h]) => {
+        const g = new OctahedronGeometry(r!, 0);
+        g.scale(1, h! / r!, 1);
+        g.translate(x!, h! * 0.5, z!);
+        return g;
+      }),
+      false,
+    );
+    this.instanced(cluster, '#9fe8ff', items, { emissive: '#4fc3f7', opacity: 0.85 });
+  }
+
+  private stalagmites(n: number): void {
+    const items = this.place(n, 3, 40).map((p) => ({ ...p, scale: 1 + p.r * 2 }));
+    const spike = new ConeGeometry(1.2, 5, 7);
+    spike.translate(0, 2.5, 0);
+    this.instanced(spike, '#5c4f6e', items);
+  }
+
+  private glowShrooms(n: number): void {
+    const items = this.place(n, 1.5, 18).map((p) => ({ ...p, scale: 0.6 + p.r * 0.8 }));
+    const stem = new CylinderGeometry(0.18, 0.22, 1.0, 6);
+    stem.translate(0, 0.5, 0);
+    const cap = new SphereGeometry(0.6, 10, 6, 0, Math.PI * 2, 0, Math.PI / 2);
+    cap.translate(0, 1.0, 0);
+    this.instanced(stem, '#e6dcf0', items);
+    this.instanced(cap, '#c9a7ff', items, { emissive: '#8e6bff' });
   }
 
   private windmills(n: number): void {

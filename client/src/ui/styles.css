@@ -1914,3 +1914,67 @@ body {
     transform: translateY(-8px);
   }
 }
+
+/* ---- 캐릭터 초상 (SVG) ---- */
+.portrait {
+  display: inline-block;
+  width: var(--size, 56px);
+  height: var(--size, 56px);
+  line-height: 0;
+  filter: drop-shadow(0 2px 2px rgba(59, 47, 63, 0.18));
+}
+
+.portrait svg {
+  display: block;
+  overflow: visible;
+}
+
+/* ---- 상태 효과 화면 연출 (플레이어) ---- */
+.hud::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.2s;
+}
+
+.hud.fx-wet::after {
+  opacity: 1;
+  background: radial-gradient(ellipse at center, rgba(142, 197, 255, 0) 40%, rgba(79, 158, 234, 0.5) 100%);
+}
+
+.hud.fx-sticky::after {
+  opacity: 1;
+  background: radial-gradient(ellipse at center, rgba(255, 193, 77, 0) 45%, rgba(255, 176, 32, 0.55) 100%);
+}
+
+.hud.fx-float::after {
+  opacity: 1;
+  background: radial-gradient(ellipse at center, rgba(214, 244, 255, 0) 50%, rgba(214, 244, 255, 0.7) 100%);
+  animation: float-pulse 0.9s ease-in-out infinite alternate;
+}
+
+.hud.fx-blanket::after {
+  opacity: 1;
+  background: linear-gradient(180deg, rgba(243, 201, 139, 0.75) 0%, rgba(243, 201, 139, 0) 35%, rgba(243, 201, 139, 0) 65%, rgba(243, 201, 139, 0.75) 100%);
+}
+
+.hud.fx-magnet::after {
+  opacity: 1;
+  background: radial-gradient(ellipse at center, rgba(255, 107, 107, 0) 55%, rgba(255, 107, 107, 0.35) 100%);
+}
+
+.hud.fx-boost::after {
+  opacity: 1;
+  background: radial-gradient(ellipse at center, rgba(255, 169, 77, 0) 60%, rgba(255, 122, 26, 0.3) 100%);
+}
+
+@keyframes float-pulse {
+  from {
+    background-size: 100% 100%;
+  }
+  to {
+    background-size: 112% 112%;
+  }
+}

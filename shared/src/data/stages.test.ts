@@ -3,11 +3,11 @@ import { STAGES, computeStars, getStage, isStageUnlocked, type RaceSummary } fro
 import { TUTORIAL_STEPS } from './tutorial';
 import { TRACKS } from '../track';
 
-const base: RaceSummary = { rank: 1, totalTime: 100, wallHits: 0, driftBoosts: 0, instantBoosts: 0, hitsTaken: 0, falls: 0, ledLastLap: false, pressHits: 0, shortcutTaken: false, gaugeBoosts: 0, boostPads: 0, bumperHits: 0 };
+const base: RaceSummary = { rank: 1, totalTime: 100, wallHits: 0, driftBoosts: 0, instantBoosts: 0, hitsTaken: 0, falls: 0, ledLastLap: false, pressHits: 0, shortcutTaken: false, gaugeBoosts: 0, boostPads: 0, bumperHits: 0, jumps: 0, cannons: 0 };
 
 describe('stages', () => {
-  it('12개(기본 10 + 보너스 2) 전부 플레이 가능하고 트랙이 등록되어 있다', () => {
-    expect(STAGES.map((s) => s.id)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
+  it('22개(기본 10 + 보너스 2 + 월드 2 10개) 전부 플레이 가능하고 트랙이 등록되어 있다', () => {
+    expect(STAGES.map((s) => s.id)).toEqual(Array.from({ length: 22 }, (_, i) => i + 1));
     expect(STAGES.every((s) => s.available)).toBe(true);
     for (const s of STAGES) expect(TRACKS[s.trackId], s.trackId).toBeDefined();
   });

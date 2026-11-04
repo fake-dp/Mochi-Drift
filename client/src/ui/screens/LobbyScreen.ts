@@ -2,7 +2,8 @@ import { CHARACTERS } from '@shared/data/characters';
 import { TRACKS } from '@shared/track';
 import type { RaceRules } from '@shared/net/messages';
 import type { NetPlayer } from '../../net/NetClient';
-import { Screen, faceHtml } from './Screen';
+import { portraitHtml } from '../characterPortraits';
+import { Screen } from './Screen';
 import { escapeHtml } from './MultiplayerScreen';
 
 export interface LobbyHandlers {
@@ -51,7 +52,7 @@ export class LobbyScreen extends Screen {
       .map((p) => {
         const c = CHARACTERS.find((ch) => ch.id === p.characterId);
         const tags = [p.id === info.hostId ? '방장' : '', p.isBot ? '봇' : '', !p.connected ? '재접속 중' : '', p.ready && !p.isBot ? '준비' : ''].filter(Boolean);
-        return `<li class="${p.id === info.myId ? 'me' : ''}">${faceHtml(c?.color ?? '#fff', 28)}<span class="lobby-name">${escapeHtml(p.name)}</span><span class="lobby-char">${c?.name ?? ''}</span><span class="lobby-tags">${tags.map((t) => `<i>${t}</i>`).join('')}</span></li>`;
+        return `<li class="${p.id === info.myId ? 'me' : ''}">${c ? portraitHtml(c.id, 30) : ''}<span class="lobby-name">${escapeHtml(p.name)}</span><span class="lobby-char">${c?.name ?? ''}</span><span class="lobby-tags">${tags.map((t) => `<i>${t}</i>`).join('')}</span></li>`;
       })
       .join('');
     const trackOptions = Object.values(TRACKS)

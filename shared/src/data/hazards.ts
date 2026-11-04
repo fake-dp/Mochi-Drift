@@ -25,4 +25,15 @@ export const HAZARD_RULES = {
   bumperRadius: 1.4,
   bumperPush: 12,
   bumperSpeedMult: 0.55,
+  /** 회전 바: 맞으면 정지 시간·밀침, 막대 두께 */
+  spinnerStunSec: 0.7,
+  spinnerPush: 8,
+  spinnerThickness: 0.9,
+  /** 대포: 비행 속도, 기본 최고 높이, 착지 후 속도 */
+  cannonSpeed: 42,
+  cannonHeight: 12,
+  cannonLandSpeed: 26,
+  /** 도로 밖(도로 가장자리 + 이 거리)에 이 시간 이상 있으면 복귀 */
+  offTrackRespawnMargin: 6,
+  offTrackRespawnSec: 2.5,
 } as const;

@@ -373,7 +373,7 @@ export class OnlineRace {
       const p = state.players.get(id);
       if (p) r.push(p, state.serverTime || now);
       r.step(now);
-      r.pathIndex = this.path.nearestIndex(r.sim.x, r.sim.z, r.pathIndex);
+      r.pathIndex = this.path.nearestIndex(r.sim.x, r.sim.z, r.pathIndex, 40, r.sim.y);
       r.progress = this.path.progressAt(r.sim.x, r.sim.z, r.pathIndex);
     }
     for (const [id, b] of this.bots) b.kart.rank = state.players.get(id)?.rank ?? total;

@@ -1,11 +1,13 @@
 import { BoxGeometry, Color, CylinderGeometry, Group, Mesh, MeshToonMaterial, SphereGeometry } from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { ITEM_RULES, type ItemId } from '@shared/data/items';
-import { ItemWorld, type ItemActor, type ItemWorldEvent, type ProjectileSpawn, type ProjectileState, type BoxPos, type Inventory } from '@shared/sim/ItemWorld';
+import { ItemWorld, itemOfKind, type ItemActor, type ItemWorldEvent, type ProjectileSpawn, type ProjectileState, type BoxPos, type Inventory } from '@shared/sim/ItemWorld';
 import type { TrackPath } from '@shared/track';
 import type { CharacterDef } from '@shared/data/characters';
 import type { KartSim } from '@shared/sim/KartSim';
 import { ItemBoxes } from './ItemBoxes';
+import { ItemFx } from './ItemFx';
+import { ITEMS } from '@shared/data/items';
 
 /** 아이템 시스템이 다루는 카트 (로컬 ItemKart·원격 RemoteKart 공통) */
 export interface ItemKart {
@@ -43,6 +45,8 @@ export class ItemSystem {
   readonly group = new Group();
   readonly boxes: ItemBoxes;
   readonly world: ItemWorld;
+  readonly fx = new ItemFx();
+  private trailAcc = 0;
   readonly events: ItemEvent[] = [];
   private readonly karts = new Map<string, ItemKart>();
   private readonly actors = new Map<string, ItemActor>();
@@ -51,7 +55,7 @@ export class ItemSystem {
   private readonly targetMeshes = new Map<number, Mesh>();
   private readonly bombGeom;
   private readonly lureGeom;
-  private readonly bombMat = new MeshToonMaterial({ color: new Color('#7fd4ff') });
+  private readonly bombMat = new MeshToonMaterial({ color: new Color('#7fd4ff'), emissive: new Color('#2f8fd0'), emissiveIntensity: 0.5 });
   private readonly lureMat = new MeshToonMaterial({ color: new Color('#fff7f0') });
   private readonly targetGeom = new SphereGeometry(1.1, 14, 10);
   private readonly targetMat = new MeshToonMaterial({ color: new Color('#ffd166') });
@@ -63,7 +67,7 @@ export class ItemSystem {
   private readonly friendGeom;
   private readonly friendMat = new MeshToonMaterial({ color: new Color('#9fd39a') });
   private readonly friendMeshes = new Map<string, Mesh>();
-  private readonly bubbleGeom = new SphereGeometry(0.7, 12, 10);
+  private readonly bubbleGeom = new SphereGeometry(0.9, 12, 10);
   private readonly bubbleMat = new MeshToonMaterial({ color: new Color('#d6f4ff'), transparent: true, opacity: 0.55, depthWrite: false });
   private readonly honeyJarGeom;
   private readonly honeyPoolGeom;
@@ -79,7 +83,7 @@ export class ItemSystem {
   ) {
     this.world = new ItemWorld(path, halfWidth, boxPositions, rand);
     this.boxes = new ItemBoxes(boxPositions, shadows);
-    this.group.add(this.boxes.mesh);
+    this.group.add(this.boxes.mesh, this.fx.group);
     const drop = new SphereGeometry(0.45, 12, 10);
     const tip = new SphereGeometry(0.22, 8, 6);
     tip.translate(0, 0.45, 0);
@@ -234,6 +238,16 @@ export class ItemSystem {
     this.syncProjectileMeshes(dt);
     this.syncCloudMeshes(dt, karts);
     this.syncFriendMeshes(dt, karts);
+    this.fx.update(dt);
+    // 투사체 꼬리
+    this.trailAcc += dt;
+    if (this.trailAcc >= 0.05) {
+      this.trailAcc = 0;
+      for (const p of this.world.projectiles) {
+        if (!p.active || (p.kind === 'honey' && p.landed) || p.kind === 'lure') continue;
+        this.fx.trail(p.x, p.y, p.z, ITEMS[itemOfKind(p.kind)].color);
+      }
+    }
     // 표적 튀어오름 복귀
     for (const mesh of this.targetMeshes.values()) {
       mesh.rotation.y += dt;
@@ -248,6 +262,8 @@ export class ItemSystem {
         const kart = this.karts.get(ev.id);
         if (!kart) return;
         if (kart.isPlayer) this.boxes.hide(ev.box);
+        const b = this.world.boxes[ev.box];
+        if (b) this.fx.burst(b.x, b.y + 1, b.z, '#ffd166', 14, 4, 3, 0.5);
         this.events.push({ type: 'pickup', kart });
         return;
       }
@@ -262,6 +278,11 @@ export class ItemSystem {
         if (ev.shieldDuration) kart.sim.activateShield(ev.shieldDuration);
         if (ev.boostDuration) kart.sim.applyBoost(ev.boostDuration);
         if (ev.magnetDuration) kart.sim.activateMagnet(ev.magnetDuration);
+        {
+          const c = ITEMS[ev.item].color;
+          this.fx.ring(kart.sim.x, kart.sim.y, kart.sim.z, c, ev.item === 'rain-shower' ? 7 : 3, 0.45);
+          this.fx.burst(kart.sim.x, kart.sim.y + 1, kart.sim.z, c, ev.item === 'rain-shower' ? 50 : 22, 6, 5);
+        }
         this.events.push({ type: 'use', kart, item: ev.item });
         return;
       }
@@ -271,6 +292,11 @@ export class ItemSystem {
         const applied = kart.sim.applyHit(ev.kind, ev.duration);
         // 꿀은 웅덩이 안에서 반복 적용되므로 처음 끈적해질 때만 알린다
         if (ev.kind === 'sticky' && !applied) return;
+        {
+          const c = ITEMS[ev.item].color;
+          this.fx.ring(kart.sim.x, kart.sim.y, kart.sim.z, c, 4, 0.55);
+          this.fx.burst(kart.sim.x, kart.sim.y + 1.2, kart.sim.z, c, 34, 9, 6, 0.8);
+        }
         const by = this.karts.get(ev.by);
         this.events.push({ type: ev.kind === 'eat' ? 'eat' : 'hit', kart, item: ev.item, ...(by ? { by } : {}) });
         return;
@@ -281,6 +307,8 @@ export class ItemSystem {
         kart.sim.shieldTimer = 0;
         kart.sim.invulnTimer = ITEM_RULES.invulnAfterHitSec;
         for (const p of ev.pushes) this.karts.get(p.id)?.sim.push(p.vx, p.vz);
+        this.fx.ring(kart.sim.x, kart.sim.y, kart.sim.z, '#b9f0ff', ITEM_RULES.shieldPopRadius * 1.2, 0.5);
+        this.fx.burst(kart.sim.x, kart.sim.y + 1, kart.sim.z, '#b9f0ff', 40, 10, 5, 0.7);
         this.events.push({ type: 'shield-pop', kart });
         return;
       }
@@ -296,6 +324,8 @@ export class ItemSystem {
       }
       case 'projectile-gone': {
         const kart = this.karts.get(ev.ownerId);
+        const mesh = this.projectileMeshes.get(ev.pid);
+        if (mesh) this.fx.burst(mesh.position.x, mesh.position.y, mesh.position.z, ITEMS[ev.item].color, 12, 4, 3, 0.5);
         if (kart) this.events.push({ type: 'projectile-gone', kart, item: ev.item });
         return;
       }
@@ -333,6 +363,8 @@ export class ItemSystem {
           mesh.userData.landed = true;
           mesh.geometry = this.honeyPoolGeom;
           mesh.rotation.set(0, 0, 0);
+          this.fx.burst(p.x, p.y + 0.3, p.z, '#ffc14d', 26, 5, 5, 0.7);
+          this.fx.ring(p.x, p.y, p.z, '#ffc14d', ITEM_RULES.honeyRadius, 0.5);
         }
         if (!p.landed) mesh.rotation.z += dt * 5;
         else {

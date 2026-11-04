@@ -10,6 +10,16 @@ import storm from './data/storm.json';
 import rainbow from './data/rainbow.json';
 import honeyFarm from './data/honey-farm.json';
 import harbor from './data/harbor.json';
+import skyIslands from './data/sky-islands.json';
+import volcanoRun from './data/volcano-run.json';
+import crystalCave from './data/crystal-cave.json';
+import spiralTower from './data/spiral-tower.json';
+import lavaCanyon from './data/lava-canyon.json';
+import toyCoaster from './data/toy-coaster.json';
+import snowSlide from './data/snow-slide.json';
+import factoryExpress from './data/factory-express.json';
+import stormEight from './data/storm-eight.json';
+import rainbowSky from './data/rainbow-sky.json';
 import type { TrackData } from './types';
 
 export * from './types';
@@ -51,6 +61,17 @@ export const TRACKS: Record<string, TrackData> = {
   rainbow: rainbow as TrackData,
   'honey-farm': honeyFarm as TrackData,
   harbor: harbor as TrackData,
+  // M10: 다이내믹 트랙 10개 (scripts/gen-tracks.ts 로 생성)
+  'sky-islands': skyIslands as TrackData,
+  'volcano-run': volcanoRun as TrackData,
+  'crystal-cave': crystalCave as TrackData,
+  'spiral-tower': spiralTower as TrackData,
+  'lava-canyon': lavaCanyon as TrackData,
+  'toy-coaster': toyCoaster as TrackData,
+  'snow-slide': snowSlide as TrackData,
+  'factory-express': factoryExpress as TrackData,
+  'storm-eight': stormEight as TrackData,
+  'rainbow-sky': rainbowSky as TrackData,
 };
 
 export function getTrack(id: string): TrackData {

@@ -79,6 +79,8 @@ export interface RaceSummaryData {
   gaugeBoosts: number;
   boostPads: number;
   bumperHits: number;
+  jumps: number;
+  cannons: number;
   /** 타임어택 고스트 기록 */
   ghost?: GhostData;
   trackName: string;
@@ -289,6 +291,12 @@ export class Race {
       audio.play('jump');
       if (this.options.screenShake !== false) this.camera.bump(0.5);
       kart.view.hop();
+    };
+    kart.onCannon = () => {
+      if (kart !== this.player) return;
+      audio.play('boost');
+      this.hud.showCenter('발사!', '', `cannon${this.raceTime.toFixed(1)}`, 0.8, 'go');
+      if (this.options.screenShake !== false) this.camera.bump(0.8);
     };
     kart.surfaceHook = (k, dt) => this.hazards.apply(k, dt);
     this.trackers.push(new LapTracker(this.path, this.options.track.checkpointCount, this.totalLaps));
@@ -656,6 +664,8 @@ export class Race {
       gaugeBoosts: this.player.stats.gaugeBoosts,
       boostPads: this.player.stats.boostPads,
       bumperHits: this.player.stats.bumperHits,
+      jumps: this.player.stats.jumps,
+      cannons: this.player.stats.cannons,
       ...(this.ghostRecorder
         ? {
             ghost: {
@@ -729,7 +739,7 @@ export class Race {
       `drift ${s.drifting ? `L${s.driftLevel} ${s.driftCharge.toFixed(2)}s` : '-'}  boost ${s.boostTimer.toFixed(2)}  steer ${this.lastSteer.toFixed(2)}${this.autopilot ? ' [autopilot]' : ''}\n` +
       `status${s.crying ? ' cry' : ''}${s.stunned ? ' stun' : ''}${s.shielded ? ' shield' : ''}${s.invulnerable ? ' invuln' : ''}  bots ${this.bots.length} (lv${this.options.botDifficulty})\n` +
       `drift boosts ${this.player.stats.driftBoosts}  instant ${this.player.stats.instantBoosts}  wall hits ${this.player.stats.wallHits}  items ${this.player.stats.itemsUsed}  hits ${this.player.stats.hitsTaken}\n` +
-      `hazard hits ${this.player.stats.hazardHits}  press ${this.player.stats.pressHits}  shortcut ${this.player.stats.shortcutTaken}  jumps ${this.player.stats.jumps}  falls ${this.player.stats.falls}  pads ${this.player.stats.boostPads}  bumpers ${this.player.stats.bumperHits}  ${this.hazards.debugCounts}${this.player.flipped ? '  FLIP' : ''}`
+      `hazard hits ${this.player.stats.hazardHits}  press ${this.player.stats.pressHits}  shortcut ${this.player.stats.shortcutTaken}  jumps ${this.player.stats.jumps}  falls ${this.player.stats.falls}  pads ${this.player.stats.boostPads}  bumpers ${this.player.stats.bumperHits}  cannons ${this.player.stats.cannons}  ${this.hazards.debugCounts}${this.player.flipped ? '  FLIP' : ''}`
     );
   }
 

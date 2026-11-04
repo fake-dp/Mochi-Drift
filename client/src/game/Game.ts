@@ -604,6 +604,8 @@ export class Game {
         gaugeBoosts: summary.gaugeBoosts,
         boostPads: summary.boostPads,
         bumperHits: summary.bumperHits,
+        jumps: summary.jumps,
+        cannons: summary.cannons,
       });
       if (stars >= 1 && stage.id === 10 && !this.save.state.specialSkin) {
         this.save.state.specialSkin = true;

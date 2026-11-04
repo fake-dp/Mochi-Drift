@@ -146,6 +146,12 @@ export class Hud {
   /** 상태 효과 연출 (플레이어) */
   setStatus(sim: KartSim, dt: number): void {
     this.fxCry.classList.toggle('show', sim.crying);
+    this.root.classList.toggle('fx-wet', sim.wet);
+    this.root.classList.toggle('fx-sticky', sim.sticky);
+    this.root.classList.toggle('fx-float', sim.floating);
+    this.root.classList.toggle('fx-blanket', sim.blanketed);
+    this.root.classList.toggle('fx-magnet', sim.magnetActive && sim.magnetHasTarget);
+    this.root.classList.toggle('fx-boost', sim.boosting);
     if (sim.stunned) this.eatTimer = 0.6;
     else this.eatTimer = Math.max(0, this.eatTimer - dt);
     this.fxEat.classList.toggle('show', sim.stunned || this.eatTimer > 0);

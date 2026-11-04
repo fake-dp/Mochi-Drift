@@ -27,6 +27,10 @@ export class Hazards {
   /** 부스트 패드: 진행 거리·좌우 범위, 카트별 재사용 대기 */
   private readonly pads: Array<{ dist: number; a: number; b: number }> = [];
   private readonly padCooldown = new Map<PlayerKart, Float32Array>();
+  /** 회전 바 */
+  private readonly spinners: Array<{ dist: number; lateral: number; length: number; period: number; phase: number; angle: number; mesh: Mesh; pose: Pose }> = [];
+  /** 대포: 발사선·착지점 */
+  private readonly cannons: Array<{ dist: number; to: Pose; height: number }> = [];
   /** 젤리 범퍼: 위치·반지름·출렁임 */
   private readonly bumpers: Array<{ dist: number; lateral: number; radius: number; x: number; z: number; mesh: Mesh; wobble: number }> = [];
   private readonly pose: Pose = { x: 0, y: 0, z: 0, heading: 0 };
@@ -106,6 +110,31 @@ export class Hazards {
       this.group.add(mesh);
       this.bumpers.push({ dist: bp.at * this.L, lateral: bp.lateral, radius: r, x, z, mesh, wobble: 0 });
     }
+    // 회전 바: 기둥 + 막대
+    const spinMat = new MeshToonMaterial({ color: '#ff6b6b' });
+    for (const sp of data.spinners ?? []) {
+      const bar = new BoxGeometry(sp.length, 0.6, HAZARD_RULES.spinnerThickness);
+      bar.translate(0, 1.0, 0);
+      const post = new CylinderGeometry(0.25, 0.3, 1.0, 8);
+      post.translate(0, 0.5, 0);
+      const mesh = new Mesh(bar, spinMat);
+      const postMesh = new Mesh(post, new MeshToonMaterial({ color: '#8c6a9c' }));
+      mesh.castShadow = shadows;
+      path.poseAt(sp.at * this.L, this.pose);
+      const nx = Math.cos(this.pose.heading);
+      const nz = -Math.sin(this.pose.heading);
+      const pose: Pose = { x: this.pose.x + nx * sp.lateral, y: this.pose.y, z: this.pose.z + nz * sp.lateral, heading: this.pose.heading };
+      mesh.position.set(pose.x, pose.y, pose.z);
+      postMesh.position.copy(mesh.position);
+      this.group.add(mesh, postMesh);
+      this.spinners.push({ dist: sp.at * this.L, lateral: sp.lateral, length: sp.length, period: sp.period, phase: sp.phase ?? 0, angle: 0, mesh, pose });
+    }
+    // 대포 (표시는 TrackBuilder)
+    for (const c of data.cannons ?? []) {
+      const to: Pose = { x: 0, y: 0, z: 0, heading: 0 };
+      path.poseAt(c.to * this.L, to);
+      this.cannons.push({ dist: c.at * this.L, to, height: c.height ?? HAZARD_RULES.cannonHeight });
+    }
     // 바람: 구간에 화살표 표식 (Instanced)
     const winds = data.wind ?? [];
     if (winds.length) {
@@ -173,6 +202,10 @@ export class Hazards {
       bolt.mesh.visible = bolt.flash > 0;
       if (bolt.flash > 0) bolt.mesh.scale.set(0.6 + bolt.flash, 1, 0.6 + bolt.flash);
     }
+    for (const sp of this.spinners) {
+      sp.angle = ((raceTime + sp.phase) / sp.period) * Math.PI * 2;
+      sp.mesh.rotation.y = sp.pose.heading + sp.angle;
+    }
     for (const b of this.bumpers) {
       // 평소엔 살짝 숨 쉬고, 맞으면 크게 출렁인다
       const breath = 1 + Math.sin(raceTime * 2.5 + b.dist) * 0.03;
@@ -198,10 +231,10 @@ export class Hazards {
     return false;
   }
 
-  /** 지붕 아래인지 */
+  /** 지붕(또는 터널) 아래인지 */
   underRoof(progress: number): boolean {
     const f = this.frac(progress);
-    return (this.data.roofs ?? []).some((r) => f >= r.from && f <= r.to);
+    return (this.data.roofs ?? []).some((r) => f >= r.from && f <= r.to) || (this.data.tunnels ?? []).some((r) => f >= r.from && f <= r.to);
   }
 
   /**
@@ -250,6 +283,45 @@ export class Hazards {
       if (Math.abs(dd) < pd.radius && Math.abs(lateral - pd.lateral) < pd.radius) sim.surfaceSpeedMult = Math.min(sim.surfaceSpeedMult, HAZARD_RULES.puddleSpeedMult);
     }
     if (kart.respawnTimer > 0 || !sim.controlEnabled) return;
+    // 대포: 발사선을 지나면 착지점까지 비행
+    if (this.cannons.length && !kart.flight) {
+      let moved = kart.progress - kart.prevProgress;
+      if (moved > this.L / 2) moved -= this.L;
+      if (moved < -this.L / 2) moved += this.L;
+      if (moved > 0 && moved < 25) {
+        for (const c of this.cannons) {
+          const ahead = this.path.wrapDist(c.dist - kart.prevProgress);
+          if (ahead > moved) continue;
+          kart.startFlight(c.to.x, c.to.y, c.to.z, c.height);
+          kart.onCannon?.();
+          break;
+        }
+      }
+    }
+    // 회전 바: 막대 좌표계로 바꿔 사각형 판정
+    for (const sp of this.spinners) {
+      let dd = kart.progress - sp.dist;
+      if (dd > this.L / 2) dd -= this.L;
+      if (dd < -this.L / 2) dd += this.L;
+      const half = sp.length / 2 + 0.6;
+      if (Math.abs(dd) > half || Math.abs(lateral - sp.lateral) > half) continue;
+      // 막대는 각도 angle 로 돈다: 트랙 방향(dd)·좌우(lat) 평면에서 회전
+      const lx = lateral - sp.lateral;
+      const ca = Math.cos(sp.angle);
+      const sa = Math.sin(sp.angle);
+      const along = lx * ca + dd * sa;
+      const across = -lx * sa + dd * ca;
+      if (Math.abs(along) < half && Math.abs(across) < HAZARD_RULES.spinnerThickness / 2 + 0.8 && !sim.invulnerable) {
+        if (sim.applyHit('eat', HAZARD_RULES.spinnerStunSec)) {
+          kart.stats.hazardHits++;
+          const side = across >= 0 ? 1 : -1;
+          // 막대 진행 방향으로 밀어낸다 (법선·접선 조합)
+          const px = (sample.nx * -sa + sample.tx * ca) * side;
+          const pz = (sample.nz * -sa + sample.tz * ca) * side;
+          sim.push(px * HAZARD_RULES.spinnerPush, pz * HAZARD_RULES.spinnerPush);
+        }
+      }
+    }
     // 부스트 패드: 패드 선을 지나는 스텝에 부스트 (카트별 재사용 대기)
     if (this.pads.length) {
       let cd = this.padCooldown.get(kart);
@@ -350,7 +422,7 @@ export class Hazards {
   }
 
   get debugCounts(): string {
-    return `presses ${this.presses.length} snow ${this.snowballs.length} blocks ${this.blocks.length} bolts ${this.bolts.length} pads ${this.pads.length} bumpers ${this.bumpers.length}${this.windArrows ? ' wind' : ''}`;
+    return `presses ${this.presses.length} snow ${this.snowballs.length} blocks ${this.blocks.length} bolts ${this.bolts.length} pads ${this.pads.length} bumpers ${this.bumpers.length} spinners ${this.spinners.length} cannons ${this.cannons.length}${this.windArrows ? ' wind' : ''}`;
   }
 }
 

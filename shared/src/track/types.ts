@@ -6,7 +6,7 @@ export interface TrackPoint {
   z: number;
 }
 
-export type TrackTheme = 'field' | 'flower-hill' | 'factory' | 'snow' | 'toyroom' | 'storm' | 'rainbow' | 'farm' | 'harbor';
+export type TrackTheme = 'field' | 'flower-hill' | 'factory' | 'snow' | 'toyroom' | 'storm' | 'rainbow' | 'farm' | 'harbor' | 'volcano' | 'sky' | 'cave';
 
 export interface TrackData {
   id: string;
@@ -64,6 +64,14 @@ export interface TrackData {
   banking?: number;
   /** 다리 구간: 흙 비탈 대신 기둥으로 받친다 (다른 도로 위를 지나는 교차로) */
   bridges?: Array<{ from: number; to: number }>;
+  /** 도로가 끊긴 구간: 점프대로 넘어야 한다 (떨어지면 복귀) */
+  roadGaps?: Array<{ from: number; to: number }>;
+  /** 대포: at 선을 지나면 to 지점까지 포물선으로 날아간다 */
+  cannons?: Array<{ at: number; to: number; height?: number }>;
+  /** 회전 바: 기둥을 중심으로 도는 막대, 맞으면 잠깐 멈추고 밀린다 */
+  spinners?: Array<{ at: number; lateral: number; length: number; period: number; phase?: number }>;
+  /** 터널 구간 (지붕 취급 + 벽·천장 표시) */
+  tunnels?: Array<{ from: number; to: number }>;
   /** 장식 조절 (기본은 테마별 세트 + 출발 게이트·관중석·풍선) */
   decor?: { density?: number; crowd?: boolean; balloons?: boolean; lamps?: boolean };
   /** 색상 테마 (코드 생성 지오메트리용) */
@@ -74,5 +82,7 @@ export interface TrackData {
     wall: string;
     ground: string;
     sky: string;
+    /** 웅덩이 색 (기본 초콜릿색, 화산은 용암색) */
+    puddle?: string;
   };
 }
