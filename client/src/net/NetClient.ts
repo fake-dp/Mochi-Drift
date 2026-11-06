@@ -55,10 +55,12 @@ export interface NetRoomState {
   standings: ArrayLike<string> & Iterable<string>;
 }
 
-/** 서버 주소: `?server=` 쿼리 > 같은 호스트의 2567 포트 */
+/** 서버 주소: `?server=` 쿼리 > 빌드 환경변수 VITE_SERVER_URL (Vercel 등 정적 배포) > 같은 호스트의 2567 포트 */
 export function defaultServerUrl(): string {
   const q = new URLSearchParams(location.search).get('server');
   if (q) return q;
+  const env = (import.meta as unknown as { env?: { VITE_SERVER_URL?: string } }).env?.VITE_SERVER_URL;
+  if (env) return env;
   const proto = location.protocol === 'https:' ? 'wss' : 'ws';
   return `${proto}://${location.hostname || 'localhost'}:2567`;
 }
