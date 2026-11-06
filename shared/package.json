@@ -1,0 +1,7 @@
+{
+  "name": "@mochi/shared",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "클라이언트·서버 공용 타입과 게임 규칙 데이터"
+}

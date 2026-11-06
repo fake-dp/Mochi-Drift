@@ -1,0 +1,106 @@
+{
+  "id": "picnic",
+  "name": "들판 피크닉",
+  "theme": "field",
+  "laps": 2,
+  "width": 18,
+  "checkpointCount": 10,
+  "gridStartOffset": 8,
+  "groundY": 0,
+  "wallHeight": 1.2,
+  "itemRows": [
+    {
+      "at": 0.14,
+      "count": 4
+    },
+    {
+      "at": 0.42,
+      "count": 4
+    },
+    {
+      "at": 0.72,
+      "count": 4
+    }
+  ],
+  "colors": {
+    "road": "#dccdbd",
+    "curbA": "#ffb3c6",
+    "curbB": "#fff9f0",
+    "wall": "#f6e0b0",
+    "ground": "#b3dc96",
+    "sky": "#c4e9fb"
+  },
+  "props": {
+    "canopy": "#8fd27f",
+    "trunk": "#b8845a",
+    "flowers": [
+      "#ff8aa6",
+      "#ffd166",
+      "#fff6ea",
+      "#c9a7ff"
+    ]
+  },
+  "points": [
+    {
+      "x": -30,
+      "y": 0,
+      "z": -90
+    },
+    {
+      "x": 50,
+      "y": 0,
+      "z": -90
+    },
+    {
+      "x": 120,
+      "y": 0,
+      "z": -70
+    },
+    {
+      "x": 150,
+      "y": 0,
+      "z": -10
+    },
+    {
+      "x": 120,
+      "y": 0,
+      "z": 50
+    },
+    {
+      "x": 60,
+      "y": 0,
+      "z": 70
+    },
+    {
+      "x": 0,
+      "y": 0,
+      "z": 100
+    },
+    {
+      "x": -70,
+      "y": 0,
+      "z": 95
+    },
+    {
+      "x": -130,
+      "y": 0,
+      "z": 50
+    },
+    {
+      "x": -140,
+      "y": 0,
+      "z": -20
+    },
+    {
+      "x": -100,
+      "y": 0,
+      "z": -80
+    }
+  ],
+  "boostPads": [
+    {
+      "at": 0.46
+    }
+  ],
+  "banking": 0.14
+}
